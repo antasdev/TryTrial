@@ -1,0 +1,71 @@
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Build output
+dist/
+dist-ssr/
+build/
+out/
+.next/
+*.tsbuildinfo
+backend/generated/prisma/
+
+# Test coverage and test artifacts
+coverage/
+.nyc_output/
+junit.xml
+playwright-report/
+test-results/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Temporary and cache files
+tmp/
+temp/
+.tmp/
+.cache/
+.vite/
+.eslintcache
+*.local
+
+# Uploaded files and local storage / generated runtime media
+uploads/
+tmp-uploads/
+storage/
+minio-data/
+
+# IDE and editor files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.swo
+*.swp
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini

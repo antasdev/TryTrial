@@ -135,12 +135,12 @@ The following actors interact with the Week 1 modules.
 
 **Use Case ID:** UC-AUTH-04
 
-**Actor:** User
+**Actor:** User (or Admin using the shared login flow)
 
-**Description:** A verified, active user logs in to TryTrial and receives a short-lived JWT access token and a rotating `HttpOnly` refresh token cookie.
+**Description:** A verified, active user (including a pre-seeded `ADMIN`) logs in to TryTrial and receives a short-lived JWT access token and a rotating `HttpOnly` refresh token cookie.
 
 **Preconditions:**
-- The user has a registered `User` account.
+- The user has a registered `User` account (or an `ADMIN` account provisioned through the secure idempotent seed process; public registration never creates `ADMIN` accounts).
 - The account has `status = ACTIVE` and `email_verified_at` populated.
 
 **Main Flow:**
@@ -150,8 +150,8 @@ The following actors interact with the Week 1 modules.
 3. The backend retrieves the `User` record by email address.
 4. The backend verifies the submitted password against `password_hash` using Argon2id.
 5. The backend checks `User.status = ACTIVE` and `email_verified_at != NULL`.
-6. The system generates a **15-minute** JWT access token and a **7-day** refresh token, stores the hashed refresh token in Redis (`auth:refresh:<userId>:<familyId>`), and sets the refresh token in an `HttpOnly; Secure; SameSite=Lax` cookie along with CSRF protection.
-7. The system returns the access token and user summary in the response; the frontend keeps the access token in memory (Zustand) and redirects the user to the authenticated application.
+6. The system generates a **15-minute** JWT access token (with `sub` and `role`, e.g., `USER` or `ADMIN`) and a **7-day** refresh token, stores the hashed refresh token in Redis (`auth:refresh:<userId>:<familyId>`), and sets the refresh token in an `HttpOnly; Secure; SameSite=Lax` cookie along with CSRF protection.
+7. The system returns the access token and user summary in the response; the frontend keeps the access token in memory (Zustand) and routes the user according to `user.role` (normal application routes for `USER`, or protected `/admin` routes for `ADMIN`).
 8. Subsequent protected requests include `Authorization: Bearer <accessToken>`, which backend guards validate (including checking the Redis immediate-revocation flag `auth:revoked_user:<userId>`).
 
 **Alternative or Failure Flow:**
@@ -473,13 +473,13 @@ The following actors interact with the Week 1 modules.
 
 **Main Flow:**
 
-1. The administrator opens the manager application review queue.
-2. The system displays pending `ManagerApplication` records ordered by `created_at`.
-3. The administrator selects an application and reviews the applicant details, proposed club information and supporting proof document (`proof_document_url`).
+1. The administrator opens the basic Admin Dashboard and navigates to the manager application review queue.
+2. The system displays pending (or status-filtered, paginated) `ManagerApplication` records ordered by `created_at`.
+3. The administrator selects an application (`GET /api/v1/admin/manager-applications/:applicationId`), reviews full applicant and proposed club details, and opens the supporting proof document (`proof_document_url`) via a short-lived presigned download URL (`GET /api/v1/manager-applications/:applicationId/proof-url`).
 4. The administrator chooses either **Approve** or **Reject** (providing `rejection_reason` when rejecting).
-5. The backend verifies admin authorization and confirms the application is still `PENDING`.
+5. The backend verifies `ADMIN` authorization and confirms the application is still `PENDING`.
 6. The system updates `ManagerApplication` (`status = APPROVED` or `REJECTED`, `reviewed_by`, `reviewed_at`, and `rejection_reason` if rejected).
-7. The system makes the review decision available to the applicant.
+7. The system makes the review decision available to the applicant (viewable via `GET /api/v1/manager-applications/me`). *(Open decision: whether Week 1 also sends an email or in-app notification upon approval/rejection remains unconfirmed and is deferred to policy sign-off.)*
 
 **Alternative or Failure Flow:**
 
@@ -983,6 +983,33 @@ User-to-user blocking (`UserBlock`) and administrative account suspension (`User
 
 **Postconditions:**
 - The target `User.status` reflects the administrative decision (`BLOCKED` or `ACTIVE`), recorded with `blocked_at` and `blocked_by`, completely independent of `UserBlock`.
+
+### 6.4 Basic Admin Dashboard and User Listing
+
+**Use Case ID:** UC-ADMIN-02
+
+**Actor:** Admin (`User.role = ADMIN`)
+
+**Description:** An authenticated administrator accesses the basic Week 1 Admin Dashboard and retrieves a read-only paginated list of registered users filtered by role or account status (without unnecessary user CRUD operations).
+
+**Preconditions:**
+- The actor is authenticated via the shared login flow (`UC-AUTH-04`) with `User.role = ADMIN` and `User.status = ACTIVE`.
+
+**Main Flow:**
+
+1. The administrator opens a protected `/admin` route; the frontend verifies authenticated `ADMIN` role navigation while backend guards validate the JWT and `ADMIN` role on every API request.
+2. The Admin Dashboard provides Week 1 navigation to the Manager Application Review Queue (`UC-CLUB-02`) and Registered Users List.
+3. The administrator opens the Registered Users List (`GET /api/v1/admin/users`) and optionally applies pagination (`page`, `limit`), `role` (`USER` | `ADMIN`), `status` (`PENDING_VERIFICATION` | `ACTIVE` | `INACTIVE` | `BLOCKED`), or search filters.
+4. The backend returns non-sensitive user fields (`id`, `email`, `role`, `status`, `emailVerifiedAt`, `blockedAt`, `blockedBy`, `createdAt`, and basic `userName`/`displayName` summary), omitting `password_hash`, OTPs, refresh tokens, and secrets.
+5. From this list, the administrator can identify a target user for `UC-ADMIN-01` suspension or reactivation.
+
+**Alternative or Failure Flow:**
+
+- Unauthenticated user accesses protected admin route or API: Redirect to login in frontend; return `401 Unauthorized` in backend.
+- Authenticated non-admin (`USER`) accesses protected admin route or API: Redirect/deny in frontend navigation; return `403 Forbidden` in backend.
+
+**Postconditions:**
+- The administrator views filtered registered-user status safely with no mutation of user data or exposure of sensitive credentials.
 
 ---
 

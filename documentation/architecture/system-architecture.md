@@ -351,6 +351,15 @@ flowchart TD
 
 Zustand will be used for shared client-side state, while TanStack Query will manage data received from the backend.
 
+### 6.4 Week 1 Admin Frontend Navigation and Route Protection
+
+- **Shared Login & Role-Aware Navigation:** Administrators authenticate through the same login screen (`POST /api/v1/auth/login`) as regular users (no public admin registration exists). Role-aware navigation renders admin entry links only when the authenticated in-memory user state has `role = ADMIN`.
+- **Protected Admin Routes:** Frontend routing guards `/admin` routes for `ADMIN` users only (redirecting guests to login and `USER` accounts to standard user pages), while authoritative enforcement always occurs in backend NestJS guards.
+- **Week 1 Admin Screens (Minimal Scope):**
+  1. **Basic Admin Dashboard:** Landing overview linking directly to manager application review and user listing.
+  2. **Manager Application List & Detail View:** Status-filtered queue (`GET /api/v1/admin/manager-applications`), full application details (`GET /api/v1/admin/manager-applications/:applicationId`), proof document preview/download via short-lived presigned URL (`GET /api/v1/manager-applications/:applicationId/proof-url`), and Approve / Reject actions.
+  3. **Basic Registered Users View:** Read-only paginated table (`GET /api/v1/admin/users`) filtered by `role` and `status`, displaying safe fields only and supporting administrative suspend/reactivate without unnecessary user CRUD.
+
 ## 7. Database and Persistence Architecture
 
 TryTrial uses **PostgreSQL** (hosted on Neon) as its relational database, **Prisma ORM** for schema management, migrations and parameterized data access, and **Redis** for temporary email OTP verification data.
@@ -440,13 +449,13 @@ flowchart TD
 
 TryTrial separates platform roles from club-level authority:
 
-- **Platform roles (`User.role`):** `USER` (default for all registrations) and `ADMIN` (platform administration, manager application review and administrative account suspension).
+- **Platform roles (`User.role`):** `USER` (default for all registrations) and `ADMIN` (platform administration, manager application review, basic read-only user listing, and administrative account suspension). Public registration never grants `ADMIN`; the initial `ADMIN` account (`role = ADMIN`, `status = ACTIVE`, Argon2id password hash) is created exclusively via a secure, idempotent database seed script reading credentials from environment variables.
 - **Club roles (`ClubMembership.role`):** `MANAGER` and `PLAYER`. Manager authorization is determined by querying the user's active `ClubMembership` (`role = MANAGER`, `status = ACTIVE`) for the target club, never from a global `CLUB_MANAGER` role on `User`.
 
 Key authorization rules enforced in backend guards and use cases:
 
 - A user can update only their own `UserProfile` and optional `PlayerProfile`. When `PlayerProfile.is_discoverable = false`, direct profile access is restricted solely to `self` and authorized active members of the same club (`404 Not Found` for all other callers; never exposing private `User` fields to teammates or managers; immediately revoked on leave/removal).
-- Only an `ADMIN` can approve or reject `ManagerApplication` records (Version 1 does not support self-service manager application cancellation) or suspend/reactivate `User` accounts.
+- Only an `ADMIN` (`User.role = ADMIN`, `status = ACTIVE`) can list registered users (`GET /api/v1/admin/users`), view/list/approve/reject `ManagerApplication` records (Version 1 does not support self-service manager application cancellation), or suspend/reactivate `User` accounts.
 - Only a user with an `APPROVED` `ManagerApplication` and no active `ClubMembership` can create a club.
 - Only the active `MANAGER` of a club can directly update operational club profile fields (`description`, `location`, `contact_email`, `contact_phone`, `logo_url`, `cover_image_url`) while `name` and `district` remain locked after creation in MVP (avoiding a separate edit-request table), or deactivate the club (`INACTIVE`) when zero active `PLAYER` members remain.
 - Only the active `MANAGER` of a club can send/cancel `ClubInvitation`s (7-day expiry, max 1 pending), approve/reject `ClubJoinRequest`s (7-day rejection cooldown; user may cancel with no cooldown; `REMOVED` players blocked from self-requesting), remove `PLAYER` members, or initiate `ClubManagerTransfer` (completed automatically upon eligible `PLAYER` acceptance within 7 days, provided neither participant has blocked the other via `UserBlock`).

@@ -324,8 +324,9 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 
 #### `POST /api/v1/auth/login` — User Login
 
-- **Purpose:** Authenticate with email and password (Argon2id), verify `User.status = ACTIVE` and `email_verified_at != null`, issue 15-minute access token, and set 7-day rotating `HttpOnly` refresh cookie + `XSRF-TOKEN` cookie.
+- **Purpose:** Authenticate with email and password (Argon2id), verify `User.status = ACTIVE` and `email_verified_at != null`, issue 15-minute access token, and set 7-day rotating `HttpOnly` refresh cookie + `XSRF-TOKEN` cookie. Administrators (`User.role = ADMIN`, created via the secure idempotent seed process—no public admin registration) use this exact shared endpoint and receive `"role": "ADMIN"` in `data.user.role` and the JWT `role` claim.
 - **Authentication:** Public (rate-limited)
+- **Validation Rules:** `email` must be a valid normalized email string; `password` must be a non-empty string (validated via Zod DTO before Argon2id check).
 - **Request Body:**
 ```json
 {
@@ -355,6 +356,7 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 }
 ```
 - **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Missing or malformed `email` or `password` field.
   - `401 INVALID_CREDENTIALS`: Email not found or password mismatch (generic message).
   - `403 ACCOUNT_NOT_VERIFIED`: `status = PENDING_VERIFICATION`.
   - `403 ACCOUNT_SUSPENDED`: `status = BLOCKED`.
@@ -615,10 +617,58 @@ TryTrial supports Google sign-in, registration, and explicit authenticated accou
 - **Returning Google Users:** When an existing linked Google account logs in, TryTrial retains the saved `userName` and `displayName` from `UserProfile` and does not overwrite or regenerate them.
 - **Updating Username Later:** Users who registered via Google can change their auto-generated `userName` afterward through the existing `PATCH /api/v1/users/me/profile` endpoint (Section 5.3), which enforces uniqueness and returns `409 USERNAME_TAKEN` on collision.
 
+#### `GET /api/v1/admin/users` — Admin List Registered Users (Basic)
+
+- **Purpose:** Return a paginated, read-only list of registered accounts (`USER` and `ADMIN`) for basic administrative inspection and locating target user IDs for suspension or reactivation, without introducing unnecessary user-management CRUD operations.
+- **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
+- **Query Params & Validation Rules (Zod):**
+  - `page` (integer >= `1`, default `1`), `limit` (integer `1`–`50`, default `20`).
+  - `role` (optional enum: `USER` | `ADMIN`).
+  - `status` (optional enum: `PENDING_VERIFICATION` | `ACTIVE` | `INACTIVE` | `BLOCKED`).
+  - `q` (optional search string matched against `email`, `userName`, or `displayName`, trimmed, max `100` chars).
+  - `sortBy` (optional allowlist: `createdAt` | `status` | `role`, default `createdAt`), `sortOrder` (`asc` | `desc`, default `desc`).
+- **Security Rule:** Exposes only non-sensitive account summary fields. Must **never** return `passwordHash`, OTP hashes, refresh tokens, `verificationToken`, or private secrets.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "email": "player@example.com",
+      "role": "USER",
+      "status": "ACTIVE",
+      "emailVerifiedAt": "2026-12-07T18:05:12.000Z",
+      "blockedAt": null,
+      "blockedBy": null,
+      "createdAt": "2026-12-07T18:00:00.000Z",
+      "profile": {
+        "userName": "rahul_kerala",
+        "displayName": "Rahul Menon"
+      }
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "totalItems": 1,
+    "totalPages": 1,
+    "hasNextPage": false,
+    "hasPreviousPage": false
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Invalid `role`, `status`, `sortBy`, `sortOrder`, or out-of-range pagination values.
+  - `401 UNAUTHORIZED`: Missing, malformed, expired, or revoked JWT.
+  - `403 FORBIDDEN`: Authenticated caller does not have `User.role = ADMIN` (or account is not `ACTIVE`).
+
 #### `POST /api/v1/admin/users/:userId/suspend` — Admin Suspend User Account
 
 - **Purpose:** Administratively suspend a user account (`User.status = BLOCKED`, `blocked_at = now`, `blocked_by = adminId`), delete all Redis refresh sessions for `userId`, and set `auth:revoked_user:<userId>` in Redis for immediate API access denial. Completely separate from `UserBlock`.
-- **Authentication:** Required (`User.role = ADMIN`, `ACTIVE`)
+- **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
+- **Validation Rules:** `userId` must be a valid UUID v4; optional `reason` string (max `500` chars) for audit logging.
 - **Request Body (optional reason for audit log):**
 ```json
 {
@@ -638,13 +688,34 @@ TryTrial supports Google sign-in, registration, and explicit authenticated accou
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
-- **Failure Cases:** `403 FORBIDDEN` (non-admin or self-suspension attempt), `404 USER_NOT_FOUND`.
+- **Failure Cases:**
+  - `400 INVALID_REQUEST` / `VALIDATION_ERROR`: Invalid `userId` UUID or invalid `reason` length.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 FORBIDDEN`: Non-admin caller (`USER`) or self-suspension attempt.
+  - `404 RESOURCE_NOT_FOUND`: Target `userId` does not exist.
 
 #### `POST /api/v1/admin/users/:userId/reactivate` — Admin Reactivate User Account
 
-- **Purpose:** Reactivate an administratively suspended (`BLOCKED`) or `INACTIVE` user account (`User.status = ACTIVE`) and clear the Redis `auth:revoked_user:<userId>` flag. Does not alter any `UserBlock` records.
-- **Authentication:** Required (`User.role = ADMIN`, `ACTIVE`)
-- **Success Response (`200 OK`):** `{ "userId": "...", "status": "ACTIVE" }`.
+- **Purpose:** Reactivate an administratively suspended (`BLOCKED`) or deactivated (`INACTIVE`, provided erasure has not completed) user account (`User.status = ACTIVE`) and clear the Redis `auth:revoked_user:<userId>` flag. Does not alter any `UserBlock` records.
+- **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
+- **Validation Rules:** `userId` must be a valid UUID v4.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "userId": "550e8400-e29b-41d4-a716-446655440000",
+    "status": "ACTIVE"
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure Cases:**
+  - `400 INVALID_REQUEST`: Invalid `userId` UUID.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 FORBIDDEN`: Non-admin caller (`USER`).
+  - `404 RESOURCE_NOT_FOUND`: Target `userId` does not exist.
+  - `422 INVALID_ACCOUNT_STATE`: Account is `PENDING_VERIFICATION` (`email_verified_at = null`) or has completed permanent erasure (`erasureCompletedAt != null`).
 
 ---
 
@@ -811,30 +882,175 @@ TryTrial supports Google sign-in, registration, and explicit authenticated accou
 #### `GET /api/v1/manager-applications/:applicationId/proof-url` — Get Presigned Download URL for Proof Document
 
 - **Purpose:** Generate a short-lived (2–5 minute) presigned GET URL to inspect the private `proof_document_url` stored in AWS S3 / MinIO.
-- **Authentication:** Required (`ACTIVE` user)
+- **Authentication:** Required (`Bearer JWT`, `ACTIVE` user)
 - **Authorization:** Only the application owner (`application.user_id === currentUser.id`) or an `ADMIN` (`User.role === ADMIN`).
-- **Success Response (`200 OK`):** `{ "downloadUrl": "https://...", "expiresInSeconds": 300 }`.
+- **Validation Rules:** `applicationId` must be a valid UUID v4.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "downloadUrl": "https://storage.example.com/private/manager-proofs/...?X-Amz-Signature=...",
+    "expiresInSeconds": 300
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure Cases:**
+  - `400 INVALID_REQUEST`: Malformed `applicationId` UUID.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 FORBIDDEN`: Authenticated user is neither the applicant owner nor an `ADMIN`.
+  - `404 RESOURCE_NOT_FOUND`: Application does not exist or proof object is no longer available (e.g., purged after 90-day post-resolution retention).
 
 #### `GET /api/v1/admin/manager-applications` — Admin Retrieve Manager Applications
 
-- **Purpose:** Retrieve manager applications for review (defaults to `status = PENDING`, ordered oldest-first `createdAt asc` or configurable).
-- **Authentication:** Required (`User.role = ADMIN`, `ACTIVE`)
-- **Query Params:** `status` (`PENDING` | `APPROVED` | `REJECTED`), `page`, `limit`, `sortOrder`.
-- **Success Response (`200 OK`):** Paginated `ManagerApplication` list with applicant `UserProfile` summary.
+- **Purpose:** Retrieve paginated manager applications for administrative review (defaults to `status = PENDING`, ordered oldest-first `createdAt asc` or configurable).
+- **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
+- **Query Params & Validation Rules (Zod):**
+  - `status` (optional enum: `PENDING` | `APPROVED` | `REJECTED`, default `PENDING`).
+  - `page` (integer >= `1`, default `1`), `limit` (integer `1`–`50`, default `20`).
+  - `sortOrder` (optional: `asc` | `desc`, default `asc` ordered by `createdAt`).
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "770e8400-e29b-41d4-a716-446655440001",
+      "status": "PENDING",
+      "proposedClubName": "Malabar Strikers FC",
+      "proposedLocation": "Calicut Beach Road",
+      "proposedDistrict": "Kozhikode",
+      "createdAt": "2026-12-07T18:10:00.000Z",
+      "reviewedAt": null,
+      "applicant": {
+        "userId": "550e8400-e29b-41d4-a716-446655440000",
+        "userName": "rahul_kerala",
+        "displayName": "Rahul Menon"
+      }
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "totalItems": 1,
+    "totalPages": 1,
+    "hasNextPage": false,
+    "hasPreviousPage": false
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Invalid `status`, `sortOrder`, or pagination parameters.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 FORBIDDEN`: Authenticated user does not have `User.role = ADMIN`.
+
+#### `GET /api/v1/admin/manager-applications/:applicationId` — Admin Retrieve Manager Application Details
+
+- **Purpose:** Retrieve full details for a single `ManagerApplication` during administrative review (applicant summary, proposed club metadata, review history, and whether proof document access is available via `GET /api/v1/manager-applications/:applicationId/proof-url`).
+- **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
+- **Validation Rules:** `applicationId` must be a valid UUID v4.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "id": "770e8400-e29b-41d4-a716-446655440001",
+    "status": "PENDING",
+    "reason": "Founder and coach of local 7s/11s academy",
+    "hasProofDocument": true,
+    "proposedClubName": "Malabar Strikers FC",
+    "proposedDescription": "Amateur youth and senior club",
+    "proposedLocation": "Calicut Beach Road",
+    "proposedDistrict": "Kozhikode",
+    "proposedContactEmail": "club@example.com",
+    "proposedContactPhone": "+919876543210",
+    "proposedLogoUrl": "https://cdn.example.com/public/clubs/logos/uuid.webp",
+    "proposedCoverImageUrl": "https://cdn.example.com/public/clubs/covers/uuid.webp",
+    "reviewedBy": null,
+    "reviewedAt": null,
+    "rejectionReason": null,
+    "clubId": null,
+    "createdAt": "2026-12-07T18:10:00.000Z",
+    "updatedAt": "2026-12-07T18:10:00.000Z",
+    "applicant": {
+      "userId": "550e8400-e29b-41d4-a716-446655440000",
+      "email": "player@example.com",
+      "userName": "rahul_kerala",
+      "displayName": "Rahul Menon",
+      "status": "ACTIVE"
+    }
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure Cases:**
+  - `400 INVALID_REQUEST`: Malformed `applicationId` UUID.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 FORBIDDEN`: Authenticated user does not have `User.role = ADMIN`.
+  - `404 RESOURCE_NOT_FOUND`: Manager application does not exist.
 
 #### `POST /api/v1/admin/manager-applications/:applicationId/approve` — Admin Approve Manager Application
 
-- **Purpose:** Approve a `PENDING` manager application (`status = APPROVED`, `reviewed_by = adminId`, `reviewed_at = now`). Does not grant a global role; unlocks club creation (`POST /api/v1/clubs`).
-- **Authentication:** Required (`User.role = ADMIN`, `ACTIVE`)
-- **Success Response (`200 OK`):** Updated `ManagerApplication` (`status = APPROVED`).
-- **Failure Cases:** `404`, `409 INVALID_APPLICATION_STATE` (not `PENDING`).
+*(Preserves `POST` HTTP method per Section 3.1 for state-transition workflow actions.)*
+
+- **Purpose:** Approve a `PENDING` manager application (`status = APPROVED`, `reviewed_by = adminId`, `reviewed_at = now`). Does not grant a global role; unlocks club creation (`POST /api/v1/clubs`). *(Open decision: whether Week 1 also dispatches an active email or in-app notification upon approval remains pending confirmation; applicants currently inspect status via `GET /api/v1/manager-applications/me`.)*
+- **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
+- **Validation Rules:** `applicationId` must be a valid UUID v4; backend must verify `status === 'PENDING'` atomically to prevent duplicate/concurrent reviews.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "id": "770e8400-e29b-41d4-a716-446655440001",
+    "userId": "550e8400-e29b-41d4-a716-446655440000",
+    "status": "APPROVED",
+    "reviewedBy": "admin-uuid",
+    "reviewedAt": "2026-12-07T19:00:00.000Z",
+    "rejectionReason": null,
+    "clubId": null
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure Cases:**
+  - `400 INVALID_REQUEST`: Malformed `applicationId` UUID.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 FORBIDDEN`: Authenticated caller does not have `User.role = ADMIN`.
+  - `404 RESOURCE_NOT_FOUND`: Manager application does not exist.
+  - `409 INVALID_APPLICATION_STATE`: Application is already `APPROVED` or `REJECTED` (duplicate or concurrent review attempt).
 
 #### `POST /api/v1/admin/manager-applications/:applicationId/reject` — Admin Reject Manager Application
 
-- **Purpose:** Reject a `PENDING` manager application (`status = REJECTED`, `reviewed_by = adminId`, `reviewed_at = now`, `rejection_reason`), starting the **30-day** reapplication cooldown.
-- **Authentication:** Required (`User.role = ADMIN`, `ACTIVE`)
+*(Preserves `POST` HTTP method per Section 3.1 for state-transition workflow actions.)*
+
+- **Purpose:** Reject a `PENDING` manager application (`status = REJECTED`, `reviewed_by = adminId`, `reviewed_at = now`, `rejection_reason`), starting the **30-day** reapplication cooldown (`eligibleToReapplyAt = reviewed_at + 30 days`). *(Open decisions: confirm whether `rejectionReason` is mandatory or optional per policy, and confirm whether an active email or in-app notification is sent in Week 1.)*
+- **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
+- **Validation Rules:** `applicationId` must be a valid UUID v4; `rejectionReason` trimmed string (max `1000` chars; mandatory vs. optional pending policy confirmation); backend verifies `status === 'PENDING'` atomically.
 - **Request Body:** `{ "rejectionReason": "Supporting affiliation document is illegible." }`
-- **Success Response (`200 OK`):** Updated `ManagerApplication` (`status = REJECTED`, `eligibleToReapplyAt`).
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "id": "770e8400-e29b-41d4-a716-446655440001",
+    "userId": "550e8400-e29b-41d4-a716-446655440000",
+    "status": "REJECTED",
+    "reviewedBy": "admin-uuid",
+    "reviewedAt": "2026-12-07T19:05:00.000Z",
+    "rejectionReason": "Supporting affiliation document is illegible.",
+    "eligibleToReapplyAt": "2027-01-06T19:05:00.000Z"
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure Cases:**
+  - `400 INVALID_REQUEST` / `VALIDATION_ERROR`: Malformed `applicationId` UUID or invalid `rejectionReason`.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 FORBIDDEN`: Authenticated caller does not have `User.role = ADMIN`.
+  - `404 RESOURCE_NOT_FOUND`: Manager application does not exist.
+  - `409 INVALID_APPLICATION_STATE`: Application is already `APPROVED` or `REJECTED` (duplicate or concurrent review attempt).
 
 *(Note: Manager application cancellation is intentionally **not** supported in Version 1; `ManagerApplication.status` supports only `PENDING`, `APPROVED`, and `REJECTED`.)*
 
@@ -1189,6 +1405,7 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 | `409` | `EMAIL_ALREADY_REGISTERED` | Email already exists in `User` |
 | `409` | `MANAGER_APPLICATION_COOLDOWN` | Applicant rejected within the last **30 days** |
 | `409` | `MANAGER_APPLICATION_PENDING` | Applicant already has a `PENDING` `ManagerApplication` |
+| `409` | `INVALID_APPLICATION_STATE` | `ManagerApplication` is already `APPROVED` or `REJECTED` (not `PENDING`) |
 | `409` | `CLUB_NAME_EXISTS_IN_DISTRICT` | `Club(name, district)` already exists (including reserved `INACTIVE` clubs) |
 | `409` | `USER_ALREADY_IN_CLUB` | User already holds an active `ClubMembership` |
 | `409` | `CLUB_ALREADY_HAS_MANAGER` | Club already has an active `MANAGER` membership |
@@ -1199,6 +1416,7 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 | `409` | `ERASURE_CANCELLATION_EXPIRED` | Erasure grace period elapsed or erasure already completed |
 | `409` | `USER_ALREADY_BLOCKED` | Duplicate `UserBlock` pair |
 | `422` | `INVALID_MEMBERSHIP_STATE` | Operation invalid for current membership state (e.g., manager leaving without transfer, removing self) |
+| `422` | `INVALID_ACCOUNT_STATE` | Account state does not allow the operation (e.g., reactivating `PENDING_VERIFICATION` or erasure-completed account) |
 | `422` | `CLUB_HAS_ACTIVE_PLAYERS` | Club deactivation rejected because active `PLAYER` memberships still exist |
 | `422` | `INVALID_TRANSFER_TARGET` | Proposed new manager is not an active `PLAYER` in the same club |
 | `429` | `OTP_ATTEMPT_LIMIT_EXCEEDED` | 5 failed OTP verification attempts reached; OTP invalidated |
@@ -1228,6 +1446,7 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 | **Auth & Users** | `POST` | `/api/v1/users/me/erasure-request` | Request account erasure (30-day grace) | Bearer JWT | `ACTIVE` user (non-sole-manager) |
 | **Auth & Users** | `POST` | `/api/v1/users/me/erasure-request/status` | Retrieve erasure grace-period status | Scoped `erasureActionToken` (body) | Pending erasure owner |
 | **Auth & Users** | `POST` | `/api/v1/users/me/erasure-request/cancel` | Cancel pending erasure during 30d grace | Scoped `erasureActionToken` (body) | Pending erasure owner |
+| **Auth & Users (Admin)** | `GET` | `/api/v1/admin/users` | Admin list registered users (role/status filters) | Bearer JWT | `User.role = ADMIN` |
 | **Auth & Users** | `POST` | `/api/v1/admin/users/:userId/suspend` | Administratively suspend user (`BLOCKED`) | Bearer JWT | `User.role = ADMIN` |
 | **Auth & Users** | `POST` | `/api/v1/admin/users/:userId/reactivate` | Reactivate suspended/inactive user | Bearer JWT | `User.role = ADMIN` |
 | **User Blocking** | `POST` | `/api/v1/users/blocks` | Directionally block another user | Bearer JWT | `ACTIVE` user |
@@ -1250,6 +1469,7 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 | **Clubs (Apps)** | `GET` | `/api/v1/manager-applications/me` | Retrieve own manager applications/status | Bearer JWT | `ACTIVE` user (self) |
 | **Clubs (Apps)** | `GET` | `/api/v1/manager-applications/:applicationId/proof-url` | Get short-lived presigned proof URL | Bearer JWT | Applicant owner or `ADMIN` |
 | **Clubs (Apps)** | `GET` | `/api/v1/admin/manager-applications` | Admin list pending/filtered applications | Bearer JWT | `User.role = ADMIN` |
+| **Clubs (Apps)** | `GET` | `/api/v1/admin/manager-applications/:applicationId` | Admin retrieve single application details | Bearer JWT | `User.role = ADMIN` |
 | **Clubs (Apps)** | `POST` | `/api/v1/admin/manager-applications/:applicationId/approve` | Admin approve manager application | Bearer JWT | `User.role = ADMIN` |
 | **Clubs (Apps)** | `POST` | `/api/v1/admin/manager-applications/:applicationId/reject` | Admin reject application (starts 30d cooldown) | Bearer JWT | `User.role = ADMIN` |
 | **Clubs** | `POST` | `/api/v1/clubs` | Create club after manager approval | Bearer JWT | Approved applicant (no active club) |
@@ -1285,10 +1505,13 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 
 ## 12. Swagger / OpenAPI Structure
 
+*(Target specification — OpenAPI / `@nestjs/swagger` integration is documented as a planned Presentation-layer requirement and is not yet implemented in backend controller code.)*
+
 Week 1 API contracts will be documented in OpenAPI 3.x (via `@nestjs/swagger` in the Presentation layer only, keeping Domain/Application layers free of Swagger decorators):
 
 - **API Tags by Module:**
   - `Authentication & Users`
+  - `Admin` (`/api/v1/admin/users*`, `/api/v1/admin/manager-applications*`)
   - `User Blocking`
   - `File Uploads`
   - `Player Profiles & Discovery`
@@ -1297,9 +1520,9 @@ Week 1 API contracts will be documented in OpenAPI 3.x (via `@nestjs/swagger` in
   - `Club Invitations`
   - `Club Join Requests`
   - `Club Manager Transfers`
-- **DTO & Response Schemas:** Dedicated Presentation-layer request DTO classes (`RegisterDto`, `VerifyEmailDto`, `CreatePlayerProfileDto`, `CreateClubDto`, etc.) and reusable generic response wrappers (`ApiSuccessResponse<T>`, `PaginatedResponse<T>`, `ApiErrorResponse`).
+- **DTO & Response Schemas:** Dedicated Presentation-layer request DTO classes (`RegisterDto`, `VerifyEmailDto`, `CreatePlayerProfileDto`, `CreateClubDto`, `AdminListUsersQueryDto`, `SuspendUserDto`, `AdminListManagerApplicationsQueryDto`, `RejectManagerApplicationDto`, etc.) and reusable generic response wrappers (`ApiSuccessResponse<T>`, `PaginatedResponse<T>`, `ApiErrorResponse`).
 - **Authentication Security Schemes:**
-  - `bearerAuth`: HTTP Bearer JWT (`15m` access token) attached to all protected routes.
+  - `bearerAuth`: HTTP Bearer JWT (`15m` access token) attached to all protected routes (including `ADMIN`-protected routes).
   - `cookieAuth` + `csrfHeader`: `HttpOnly` refresh cookie + `X-CSRF-Token` header documented explicitly on `/auth/refresh` and `/auth/logout`.
 - **Pagination & Error Schemas:** Reusable `PaginationMetaDto`, `ValidationErrorResponseDto`, and domain-specific `@ApiResponse` status mappings (`400`, `401`, `403`, `404`, `409`, `422`, `429`) per endpoint.
 
@@ -1311,6 +1534,7 @@ All six Week 1 API requirement and documentation conflicts have been resolved an
 
 - **Retention defaults legal/business sign-off:** Verify the proposed operational defaults (**90-day** post-resolution proof file purge, **30-day** account-erasure grace period, and **30-day** Loki log retention in staging/production) against applicable legal and business requirements prior to production launch.
 - **Account erasure edge case:** Confirm whether user-initiated erasure cancellation via `POST /api/v1/users/me/erasure-request/cancel` also requires password re-entry in addition to the short-lived `erasureActionToken` when accessed from a fresh browser session.
+- **Week 1 Admin open decisions:** Confirm (1) whether `ManagerApplication` approval/rejection triggers an active email or in-app notification in Week 1 beyond pull-based checks (`GET /api/v1/manager-applications/me`), and (2) whether `rejectionReason` is mandatory or optional when an `ADMIN` rejects a `ManagerApplication`.
 
 ---
 

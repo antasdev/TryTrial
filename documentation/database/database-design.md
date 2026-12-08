@@ -450,12 +450,14 @@ JWT refresh sessions and immediate account-revocation markers are stored in **Re
 | Relationship | Type |
 |---|---|
 | User – UserProfile | One-to-One |
+| User – User (as suspending admin via `blocked_by`) | One-to-Many (self-referencing, optional) |
 | User – PlayerProfile | One-to-One, optional |
 | PlayerProfile – PlayerPosition | One-to-Many |
 | Position – PlayerPosition | One-to-Many |
 | PlayerProfile – PlayerSkill | One-to-Many |
 | Skill – PlayerSkill | One-to-Many |
 | User – ManagerApplication | One-to-Many |
+| User – ManagerApplication (as reviewing admin via `reviewed_by`) | One-to-Many (optional) |
 | User – Club (as creator) | One-to-Many |
 | Club – ClubMembership | One-to-Many |
 | User – ClubMembership | One-to-Many |
@@ -490,6 +492,8 @@ erDiagram
     USER ||--o{ CLUB_MANAGER_TRANSFER : proposed_manager
     USER ||--o{ USER_BLOCK : blocks
     USER ||--o{ USER_BLOCK : blocked_by
+    USER ||--o{ USER : suspends
+    USER ||--o{ MANAGER_APPLICATION : reviews
 
     PLAYER_PROFILE ||--o{ PLAYER_POSITION : has
     POSITION ||--o{ PLAYER_POSITION : assigned
@@ -575,6 +579,7 @@ erDiagram
         uuid reviewed_by FK
         uuid club_id FK
         datetime reviewed_at
+        string rejection_reason
         datetime created_at
     }
 
@@ -692,6 +697,8 @@ Indexes should support frequently used queries.
 |---|---|---|
 | User | email | Login lookup |
 | User | status | Account-status filtering |
+| User | role, status | Admin user listing and role/status filtering |
+| User | created_at | Admin user listing chronological ordering |
 | UserProfile | user_name | Username lookup |
 | PlayerProfile | district | District-based discovery |
 | PlayerProfile | is_discoverable | Filter discoverable players |
@@ -864,6 +871,7 @@ Before implementing the Prisma schema, validate these technical details:
 
 - Add PostgreSQL partial unique indexes through custom migrations where Prisma schema constraints alone are insufficient (`ClubMembership` active user/manager indexes, `ClubJoinRequest` pending index, `ClubInvitation` pending index, `ClubManagerTransfer` pending index).
 - Use transactions and appropriate locking/isolation to prevent concurrent requests from creating multiple active memberships or managers.
+- Implement an idempotent database seed script for initial `ADMIN` provisioning (`role = ADMIN`, `status = ACTIVE`, `email_verified_at` set, Argon2id `password_hash`) using environment variables rather than hardcoded credentials.
 - Confirm the exact PostgreSQL enum and column mappings used by Prisma.
 - Confirm the proposed operational retention defaults (90-day proof document file purge, 30-day account erasure grace period, and 30-day Loki log retention) against applicable legal and business requirements prior to production launch.
 - Ensure object-storage lifecycle/cleanup jobs delete the physical proof file from AWS S3/MinIO (not just the database reference) and exclude records under active dispute or legal hold.

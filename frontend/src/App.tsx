@@ -1,18 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './App.css';
 
 function App() {
-  const containerRef = useRef(null);
-  const t1Ref = useRef(null);
-  const t2Ref = useRef(null);
-  const iRef = useRef(null);
-  const dotRef = useRef(null);
+  const containerRef = useRef<HTMLHeadingElement | null>(null);
+  const t1Ref = useRef<HTMLSpanElement | null>(null);
+  const t2Ref = useRef<HTMLSpanElement | null>(null);
+  const iRef = useRef<HTMLSpanElement | null>(null);
+  const dotRef = useRef<HTMLSpanElement | null>(null);
 
   const [isRed, setIsRed] = useState(false);
 
   useEffect(() => {
-    let animationFrameId;
-    let startTime = null;
+    let animationFrameId: number;
+    let startTime: number | null = null;
 
     // Animation timeline durations (in milliseconds)
     const RISE_DURATION = 500;
@@ -23,10 +23,14 @@ function App() {
     const TOTAL_CYCLE =
       RISE_DURATION + HOP1_DURATION + HOP2_DURATION + PAUSE_DURATION + VANISH_DURATION;
 
-    const lerp = (start, end, t) => start + (end - start) * t;
+    const lerp = (
+  start: number,
+  end: number,
+  t: number
+): number => start + (end - start) * t;
 
-    const animate = (timestamp) => {
-      if (!startTime) startTime = timestamp;
+   const animate = (timestamp: number): void => {
+      if (startTime === null) startTime = timestamp;
       const elapsed = (timestamp - startTime) % TOTAL_CYCLE;
 
       const container = containerRef.current;
@@ -58,8 +62,8 @@ function App() {
           y: iRect.top - cRect.top + 3, // Exact dot position above dotless 'ı'
         };
 
-        let x = p1.x;
-        let y = p1.y;
+        let x: number;
+        let y: number;
         let scale = 1;
         let opacity = 1;
 
@@ -109,7 +113,7 @@ function App() {
         }
 
         dot.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
-        dot.style.opacity = opacity;
+        dot.style.opacity = String(opacity);
       }
 
       animationFrameId = requestAnimationFrame(animate);
@@ -129,9 +133,8 @@ function App() {
           {/* Animated Solid Dot */}
           <span
             ref={dotRef}
-            className={`pointer-events-none absolute top-0 left-0 w-[9px] h-[9px] rounded-full z-10 will-change-transform transition-colors duration-150 ${
-              isRed ? 'bg-red-500' : 'bg-white'
-            }`}
+            className={`pointer-events-none absolute top-0 left-0 w-[9px] h-[9px] rounded-full z-10 will-change-transform transition-colors duration-150 ${isRed ? 'bg-red-500' : 'bg-white'
+              }`}
             aria-hidden="true"
           />
 

@@ -164,6 +164,16 @@ Backend authorization enforces `UserBlock` restrictions (never relying only on f
 - Active club membership grants access solely to permitted football-profile fields (`experienceYears`, `district`, `positions`, `skills`, `currentClub`, and public display fields)—never private `User` fields (`email`, `password_hash`, `phone_no`, `date_of_birth`, or suspension metadata), even for the club's `MANAGER`.
 - Once a player leaves (`LEFT`) or is removed (`REMOVED`), former teammates and the manager immediately lose direct access to the non-discoverable football profile.
 
+### 6.4 Initial Admin Provisioning and Admin Route Authorization
+
+- **No Public Admin Registration:** Neither email/password registration (`POST /api/v1/auth/register`) nor Google OAuth registration accepts a caller-supplied role or creates `ADMIN` accounts; public sign-ups always initialize `User.role = USER`.
+- **Secure Idempotent Admin Seed Process:** The initial `ADMIN` account is provisioned exclusively through a controlled, idempotent backend seed process executed during environment setup/deployment:
+  - Reads initial admin credentials (`SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ADMIN_USERNAME`, `SEED_ADMIN_DISPLAY_NAME`) strictly from environment variables—never hardcoded in source code or committed to version control.
+  - Hashes the seed password using **Argon2id** before storing `User.password_hash`.
+  - Creates the account with `User.role = ADMIN`, `User.status = ACTIVE`, and `email_verified_at` populated (plus its associated `UserProfile`) if no matching admin account already exists, remaining idempotent on re-runs.
+- **Shared Login & Admin Authorization:** Administrators authenticate via the shared login endpoint (`POST /api/v1/auth/login`), receiving standard 15-minute in-memory JWT access tokens (`role = ADMIN` in claims) and 7-day rotating `HttpOnly` refresh cookies with Redis session tracking, CSRF protection, and Redis logout/revocation support.
+- **Strict Backend `ADMIN` Enforcement:** Every `/api/v1/admin/*` route (and `ADMIN` access to `/api/v1/manager-applications/:applicationId/proof-url`) must verify an active, non-revoked JWT (`401 Unauthorized` when missing/invalid/expired/revoked) and enforce `User.role === 'ADMIN'` (`403 Forbidden` for `USER` accounts), regardless of frontend route visibility.
+
 *(See `use-cases-and-workflows.md` Sections 5 and 6 for detailed operational steps.)*
 
 ---
@@ -204,6 +214,7 @@ Automated unit, integration, and API tests must cover:
 4. **Role & membership authorization:** `USER` denied `ADMIN` endpoints; non-manager denied club management and club deactivation endpoints; former manager (`PLAYER` after transfer) immediately denied manager actions; removed player denied club-only endpoints and immediately loses access to non-discoverable teammates' profiles.
 5. **Suspension, `UserBlock`, & non-discoverable profiles:** `UserBlock` restricts discovery, B->A profile view, invitations, blocked-manager join requests, and manager transfers between blocked participants without changing `User.status`; blocked-users list exposes only minimal identifying fields; unblocking does not clear `User.status = BLOCKED`; unauthorized direct requests to `is_discoverable = false` profiles return `404 Not Found`.
 6. **Proof document security:** Non-admin / non-owner denied presigned GET URL for another user's `ManagerApplication.proof_document_url`; invalid MIME/magic bytes or oversized uploads rejected.
+7. **Admin authentication, seeding & data exposure:** No public `ADMIN` registration; idempotent admin seed hashes password with Argon2id and creates `role = ADMIN`, `status = ACTIVE` from environment variables; admin login and logout follow JWT/Redis revocation lifecycle; `GET /api/v1/admin/users` enforces `ADMIN` role and never leaks `password_hash`, OTPs, refresh tokens, or other secrets.
 
 ---
 

@@ -273,6 +273,15 @@ Responsibilities will be separated into:
 
 Frontend validation improves user experience, but the backend remains responsible for authoritative validation and authorization.
 
+### Week 1 Admin Frontend Workflow & Protected Routing
+
+- **Shared Authentication Entry:** Administrators sign in through the standard login screen (`POST /api/v1/auth/login`); there is no public admin sign-up screen.
+- **Role-Based Navigation & Protected Routes:** After login, the client reads `user.role` from the in-memory auth store and exposes protected `/admin` routes (`AdminRoute` guard) solely to users with `role === 'ADMIN'`, redirecting unauthenticated or non-admin users away. Frontend route guards are purely UX—backend NestJS guards remain authoritative on every `/api/v1/admin/*` request.
+- **Basic Week 1 Admin Views Only:**
+  - **Admin Dashboard:** Minimal entry hub linking to Manager Applications and Registered Users (no Week 2–4 analytics, moderation, or streaming controls).
+  - **Manager Application List & Detail / Proof Review:** Paginated/filtered list (`GET /api/v1/admin/manager-applications`), application detail view (`GET /api/v1/admin/manager-applications/:applicationId`), private proof inspection via short-lived presigned URL (`GET /api/v1/manager-applications/:applicationId/proof-url`), and Approve / Reject actions (`POST .../approve`, `POST .../reject`).
+  - **Basic User Listing:** Paginated read-only table (`GET /api/v1/admin/users`) displaying non-sensitive fields, `role`, and `status` with filters and account suspend/reactivate triggers (no unnecessary user create/edit/delete CRUD).
+
 ## 8. Frontend-to-Backend Communication
 
 The frontend will communicate with the backend through versioned REST APIs.
@@ -435,7 +444,7 @@ Security must be enforced at multiple levels.
 - Protect refresh token handling.
 
 **Authorization**
-- Enforce platform roles.
+- Enforce platform roles (`USER`, `ADMIN`, verifying `ADMIN` on all `/api/v1/admin/*` routes and admin proof access; initial `ADMIN` provisioned exclusively via secure idempotent seed using environment variables hashed with Argon2id).
 - Enforce club membership roles.
 - Verify ownership and resource access.
 - Protect administrator operations.

@@ -47,7 +47,7 @@ The first development phase includes three core modules.
 - JWT-based authentication.
 - User profile management (`UserProfile`).
 - Platform role and permission management.
-- Administrative account suspension and directional user-to-user blocking.
+- Secure idempotent initial `ADMIN` seeding, basic read-only admin user listing (by role and status), administrative account suspension, and directional user-to-user blocking (without unnecessary user CRUD).
 
 **Module 2: Player Profiles and Discovery**
 
@@ -141,6 +141,10 @@ TryTrial separates platform-level account roles (`User.role`) from club-level me
 
 **FR-AUTH-15:** The system shall allow an authenticated user to request account erasure (`erasure_requested_at`, 30-day grace period to `erasure_scheduled_at`), block normal login during the grace period while allowing status check and cancellation (`erasure_cancelled_at`), and anonymize/erase eligible personal data after 30 days (`erasure_completed_at`) while retaining documented exception records.
 
+**FR-AUTH-16:** The system shall prohibit public self-registration of `ADMIN` accounts and shall provision the initial `ADMIN` account (`role = ADMIN`, `status = ACTIVE`, `email_verified_at` populated, password hashed using Argon2id) via a secure, idempotent seed process configured through environment variables; administrators shall authenticate through the shared login endpoint and protected admin APIs shall verify `User.role = ADMIN`.
+
+**FR-AUTH-17:** The system shall allow an authenticated `ADMIN` to retrieve a paginated list of registered users (`GET /api/v1/admin/users`) displaying non-sensitive account summary fields (`id`, `email`, `role`, `status`, `emailVerifiedAt`, `blockedAt`, `createdAt`, basic profile summary) with role and status filtering, without introducing unnecessary user-management CRUD operations.
+
 ### 5.2 Player Profiles and Discovery
 
 **FR-PLAYER-01:** The system shall allow users to create optional football player profiles (`PlayerProfile`) after registration without requiring a player profile during initial registration.
@@ -165,7 +169,7 @@ TryTrial separates platform-level account roles (`User.role`) from club-level me
 
 **FR-CLUB-02:** The system shall enforce a 30-day cooldown period before a rejected applicant can submit another `ManagerApplication`.
 
-**FR-CLUB-03:** The system shall allow administrators (`ADMIN`) to review pending manager applications and approve or reject them (recording `reviewed_by`, `reviewed_at` and `rejection_reason` on rejection).
+**FR-CLUB-03:** The system shall allow administrators (`ADMIN`) to view pending/filtered manager applications, inspect full application details and private proof documents (via authorized short-lived presigned URL), and approve or reject pending applications (recording `reviewed_by`, `reviewed_at` and `rejection_reason` on rejection). *(Open decision: whether Week 1 also sends active email or in-app notifications upon approval/rejection beyond pull-based status checks remains to be confirmed.)*
 
 **FR-CLUB-04:** Only users with an approved `ManagerApplication` and no existing active club membership shall be allowed to create a club.
 
@@ -316,7 +320,8 @@ Week 1 will be considered complete when:
 - Users can view and update their `UserProfile`.
 - Users can optionally create and update football `PlayerProfile` records (with positions, skills and discovery visibility controls) after registration.
 - Player discovery supports the agreed search filters and enforces `is_discoverable`.
-- Users can submit manager applications with proof documents, administrators can approve or reject them, and the 30-day rejection cooldown is enforced.
+- Users can submit manager applications with proof documents, administrators can inspect details/proof and approve or reject them via the protected Week 1 admin workflow, and the 30-day rejection cooldown is enforced.
+- Initial `ADMIN` account is provisioned via a secure idempotent seed process, administrators log in via the shared login flow, and an authenticated `ADMIN` can list users by role/status and suspend/reactivate accounts without unnecessary user CRUD.
 - Approved managers can create clubs enforcing `(name, district)` uniqueness and one active manager per club.
 - Separate club invitation (`ClubInvitation`) and club join-request (`ClubJoinRequest`) workflows operate transactionally and enforce one active club membership per user.
 - Membership leave/removal preserves history, and manager transfer (`ClubManagerTransfer`) updates roles transactionally to an eligible active player in the same club.
@@ -364,6 +369,7 @@ All six core Week 1 design decisions, account verification status rules, club id
 - **90-day** post-resolution object-storage deletion window for `ManagerApplication` proof documents (subject to active dispute/legal hold exceptions).
 - **30-day** grace period for user-requested account erasure prior to PII anonymization/erasure.
 - **30-day** retention window for centralized Loki logs in staging and production.
+- **Open Week 1 Admin Decisions:** Confirm (1) applicant notification delivery mechanism on manager application approval/rejection (email vs. in-app notification vs. status view only), and (2) whether `rejectionReason` is mandatory or optional when an `ADMIN` rejects a `ManagerApplication`.
 
 ## 12. Future Documentation
 

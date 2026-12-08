@@ -301,11 +301,13 @@ Test the following:
 
 **Authentication and User Management**
 - Registration and email verification.
-- Login and logout.
-- JWT authentication.
+- Initial `ADMIN` seeding (idempotent creation from environment variables, Argon2id password hashing, `role = ADMIN`, `status = ACTIVE`, and no public `ADMIN` registration).
+- User and Admin login via shared `/api/v1/auth/login` (Argon2id verification, `ADMIN` role claim issuance, and logout/revocation).
+- JWT authentication and RBAC guards (`USER` denied all `/api/v1/admin/*` endpoints with `403`, unauthenticated callers rejected with `401`).
+- Basic admin user listing (`GET /api/v1/admin/users` pagination, role/status filtering, and verification that `password_hash`, OTPs, refresh tokens, and secrets are never exposed).
 - User profile management.
 - Platform role permissions.
-- User blocking and account suspension.
+- User blocking and account suspension (`POST /api/v1/admin/users/:userId/suspend` and `reactivate`).
 
 **Player Profiles and Discovery**
 - Player profile creation and updates.
@@ -316,7 +318,10 @@ Test the following:
 
 **Club Management**
 - Manager application submission.
-- Admin approval and rejection.
+- Admin manager application listing, detail inspection, and proof-document presigned URL access (`GET /api/v1/admin/manager-applications`, `GET /api/v1/admin/manager-applications/:applicationId`, `GET /api/v1/manager-applications/:applicationId/proof-url`).
+- Admin approval and rejection (`POST .../approve`, `POST .../reject` maintaining `status`, `reviewed_by`, `reviewed_at`, and `rejection_reason`).
+- Invalid application ID handling (malformed UUID -> `400`, missing application -> `404`).
+- Duplicate or conflicting review attempts (`409 INVALID_APPLICATION_STATE` on non-`PENDING` applications and concurrent review race conditions).
 - Manager application cooldown.
 - Club creation and profile management.
 - Club invitation and acceptance.

@@ -6,14 +6,22 @@
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
-    "start:prod": "node dist/main",
+    "dev": "nest start --watch",
+    "start:prod": "node dist/src/main",
+    "postinstall": "prisma generate --config=prisma7.config.ts",
     "typecheck": "tsc --noEmit",
     "build": "nest build",
     "lint": "eslint \"{src,test}/**/*.ts\"",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:redis": "jest --config ./test/jest-redis.json",
+    "prisma:validate": "prisma validate --config=prisma7.config.ts",
+    "prisma:generate": "prisma generate --config=prisma7.config.ts",
+    "prisma:migrate:status": "prisma migrate status --config=prisma7.config.ts",
+    "prisma:migrate:dev": "node -e \"require('node:child_process').execFileSync('npx', ['prisma', 'migrate', 'dev', '--config=prisma7.config.ts', ...process.argv.slice(1)], { stdio: 'inherit', shell: process.platform === 'win32', env: { ...process.env, NODE_ENV: 'development', DOTENV_CONFIG_PATH: '.env.development' } })\" --",
+    "prisma:migrate:deploy": "prisma migrate deploy --config=prisma7.config.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.12",
@@ -29,7 +37,9 @@
     "argon2": "^0.45.2",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.10",
+    "google-auth-library": "^11.4.1",
     "helmet": "^8.3.0",
+    "ioredis": "^6.1.1",
     "nestjs-zod": "^5.6.0",
     "nodemailer": "^10.6.3",
     "passport": "^0.7.0",
@@ -71,9 +81,23 @@
     ],
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
-    "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+    "moduleNameMapper": {
+      "^(\\.{1,2}/.*)\\.js$": "$1"
     },
+    "transform": {
+      "^.+\\.(t|j)s$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "allowJs": true,
+            "module": "commonjs"
+          }
+        }
+      ]
+    },
+    "transformIgnorePatterns": [
+      "node_modules/(?!(@nestjs/config|@nestjs/jwt|@nestjs/passport|es-toolkit)/)"
+    ],
     "collectCoverageFrom": [
       "**/*.(t|j)s"
     ],

@@ -1,0 +1,95 @@
+/* ============================================================================
+ * TryTrial Design System Tokens (Tailwind CSS v4 @theme + CSS Custom Properties)
+ * Single source of truth for colors, typography, spacing, radii, shadows,
+ * control sizing, breakpoints, and transition durations.
+ * ============================================================================ */
+
+@theme {
+  /* Fonts */
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Barlow Condensed', 'Inter', system-ui, sans-serif;
+
+  /* Background Surfaces */
+  --color-bg-primary: #070709;
+  --color-bg-secondary: #121216;
+  --color-bg-card: #141418;
+  --color-bg-input: #1d1d22;
+  --color-bg-accent-subtle: #241216;
+  --color-bg-pill: #1e1316;
+
+  /* Text Hierarchy */
+  --color-text-primary: #ffffff;
+  --color-text-body: #f4f4f5;
+  --color-text-secondary: #a1a1aa;
+  --color-text-muted: #71717a;
+
+  /* Brand Accent (TryTrial Crimson / Red) */
+  --color-accent: #e11d2e;
+  --color-accent-bright: #ef233c;
+  --color-accent-start: #df192d;
+  --color-accent-end: #f21d38;
+
+  /* Semantic Status Colors */
+  --color-success: #10b981;
+  --color-success-light: #6ee7b7;
+  --color-error: #ef233c;
+  --color-error-border: #e11d2e;
+  --color-error-surface: #2a1216;
+  --color-warning: #f59e0b;
+
+  /* Borders & Focus */
+  --color-border-subtle: rgba(255, 255, 255, 0.08);
+  --color-border-strong: rgba(255, 255, 255, 0.15);
+  --color-border-accent: rgba(225, 29, 46, 0.30);
+
+  /* Typography Scale */
+  --text-hero: 3rem;
+  --text-card-title: 1.625rem;
+  --text-label: 0.6875rem;
+  --text-micro: 0.625rem;
+
+  /* Radii */
+  --radius-input: 0.5rem;
+  --radius-button: 0.75rem;
+  --radius-otp: 0.75rem;
+  --radius-card: 1rem;
+
+  /* Shadows */
+  --shadow-card: 0 24px 60px rgba(0, 0, 0, 0.65);
+  --shadow-accent: 0 10px 28px rgba(225, 29, 46, 0.38);
+  --shadow-accent-glow: 0 0 8px #ef233c;
+
+  /* Spacing & Layout */
+  --spacing-container: 72.5rem;
+
+  /* Responsive Breakpoints */
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 80rem;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Control Heights */
+  --height-btn-sm: 2rem;
+  --height-btn-md: 2.375rem;
+  --height-btn-lg: 2.875rem;
+  --height-input: 2.625rem;
+  --height-otp-sm: 3rem;
+  --height-otp-md: 3.5rem;
+
+  /* Focus Rings */
+  --ring-default: rgba(255, 255, 255, 0.10);
+  --ring-accent: rgba(239, 35, 60, 0.45);
+  --ring-error: rgba(225, 29, 46, 0.25);
+
+  /* Line Heights */
+  --leading-hero: 0.98;
+
+  /* Transitions */
+  --duration-fast: 150ms;
+  --duration-normal: 200ms;
+  --duration-slow: 350ms;
+}

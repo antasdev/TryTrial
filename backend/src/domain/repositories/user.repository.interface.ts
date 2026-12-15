@@ -1,0 +1,94 @@
+import type { UserEntity } from "../entities/user.entity";
+import { AccountStatus } from "../enums/account-status.enum";
+import { UserRole } from "../enums/user-role.enum";
+
+export const USER_REPOSITORY = Symbol("USER_REPOSITORY");
+
+export interface CreatePendingUserInput {
+  email: string;
+  passwordHash: string;
+  userName: string;
+  displayName: string;
+}
+
+export interface CreatedPendingUser {
+  userId: string;
+  email: string;
+  role: UserRole;
+  status: AccountStatus;
+  userName: string;
+  displayName: string;
+}
+
+export interface VerificationUserRecord {
+  userId: string;
+  email: string;
+  displayName?: string;
+  status: AccountStatus;
+  emailVerifiedAt: Date | null;
+}
+
+export interface LoginUserRecord {
+  userId: string;
+  email: string;
+  passwordHash: string | null;
+  role: UserRole;
+  status: AccountStatus;
+  emailVerifiedAt: Date | null;
+  erasureRequestedAt: Date | null;
+  erasureScheduledAt: Date | null;
+  erasureCompletedAt: Date | null;
+  userName: string;
+  displayName: string;
+}
+
+export interface SessionUserRecord {
+  userId: string;
+  email: string;
+  role: UserRole;
+  status: AccountStatus;
+  emailVerifiedAt: Date | null;
+}
+
+export interface PasswordResetUserRecord {
+  userId: string;
+  email: string;
+  displayName?: string;
+  status: AccountStatus;
+  emailVerifiedAt: Date | null;
+}
+
+export type ActivatePendingUserOutcome =
+  | { status: "ACTIVATED"; user: VerificationUserRecord }
+  | { status: "NOT_FOUND" }
+  | { status: "ALREADY_ACTIVE"; user: VerificationUserRecord }
+  | { status: "BLOCKED"; user: VerificationUserRecord }
+  | { status: "INACTIVE"; user: VerificationUserRecord };
+
+export interface IUserRepository {
+  findById(id: string): Promise<UserEntity | null>;
+  existsByEmail(email: string): Promise<boolean>;
+  existsByUserName(userName: string): Promise<boolean>;
+  createPendingUserWithProfile(
+    input: CreatePendingUserInput,
+  ): Promise<CreatedPendingUser>;
+  findForVerificationByEmail(
+    email: string,
+  ): Promise<VerificationUserRecord | null>;
+  findForVerificationById(
+    userId: string,
+  ): Promise<VerificationUserRecord | null>;
+  findForLoginByEmail(email: string): Promise<LoginUserRecord | null>;
+  findForSessionById(userId: string): Promise<SessionUserRecord | null>;
+  findForPasswordResetByEmail(
+    email: string,
+  ): Promise<PasswordResetUserRecord | null>;
+  findForPasswordResetById(
+    userId: string,
+  ): Promise<PasswordResetUserRecord | null>;
+  updatePasswordHash(userId: string, passwordHash: string): Promise<boolean>;
+  activatePendingUser(
+    userId: string,
+    emailVerifiedAt: Date,
+  ): Promise<ActivatePendingUserOutcome>;
+}

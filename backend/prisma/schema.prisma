@@ -11,3 +11,82 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  INACTIVE
+  BLOCKED
+}
+
+enum AuthProvider {
+  GOOGLE
+}
+
+model User {
+  id                 String        @id @default(uuid()) @db.Uuid
+  email              String        @unique @db.VarChar(255)
+  passwordHash       String?       @map("password_hash") @db.VarChar(255)
+  role               UserRole      @default(USER)
+  status             AccountStatus @default(PENDING_VERIFICATION)
+  emailVerifiedAt    DateTime?     @map("email_verified_at")
+  blockedAt          DateTime?     @map("blocked_at")
+  blockedBy          String?       @map("blocked_by") @db.Uuid
+  erasureRequestedAt DateTime?     @map("erasure_requested_at")
+  erasureScheduledAt DateTime?     @map("erasure_scheduled_at")
+  erasureCancelledAt DateTime?     @map("erasure_cancelled_at")
+  erasureCompletedAt DateTime?     @map("erasure_completed_at")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+
+  blockedByAdmin         User?                  @relation("AdminSuspendedUsers", fields: [blockedBy], references: [id], onDelete: SetNull)
+  suspendedUsers         User[]                 @relation("AdminSuspendedUsers")
+  profile                UserProfile?
+  externalAuthIdentities ExternalAuthIdentity[]
+
+  @@index([status])
+  @@index([role, status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+model ExternalAuthIdentity {
+  id             String       @id @default(uuid()) @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  provider       AuthProvider
+  providerUserId String       @map("provider_user_id") @db.VarChar(255)
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@unique([userId, provider])
+  @@index([userId])
+  @@map("external_auth_identities")
+}
+
+model UserProfile {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @unique @map("user_id") @db.Uuid
+  userName         String    @unique @map("user_name") @db.VarChar(50)
+  displayName      String    @map("display_name") @db.VarChar(100)
+  phoneNo          String?   @map("phone_no") @db.VarChar(20)
+  dateOfBirth      DateTime? @map("date_of_birth") @db.Date
+  profileImage     String?   @map("profile_image") @db.Text
+  bio              String?   @db.Text
+  location         String?   @db.VarChar(150)
+  showOnlineStatus Boolean   @default(true) @map("show_online_status")
+  lastSeenAt       DateTime? @map("last_seen_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("user_profile")
+}

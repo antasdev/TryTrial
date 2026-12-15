@@ -79,6 +79,8 @@ Temporary email verification OTP data is stored in **Redis** and must **never** 
 
 - PostgreSQL user creation (`PENDING_VERIFICATION`) commits **before** Redis OTP creation and email dispatch; external email delivery never executes inside a PostgreSQL transaction.
 - If synchronous email delivery fails during registration, the account remains `PENDING_VERIFICATION`, no plaintext OTP is logged, and the 60-second resend cooldown is cleared/not applied so the user can immediately retry via the resend OTP endpoint.
+- During `POST /api/v1/auth/resend-otp`, if email delivery fails, the backend atomically rolls back only the matching resend issuance's cooldown and hourly quota increment and returns a safe `503 SERVICE_UNAVAILABLE` response without exposing SMTP credentials or internal error details. Unregistered email addresses receive a generic `200 OK` confirmation without creating Redis entries or sending mail (preventing email enumeration).
+- **Development-only terminal OTP output:** Strictly when `NODE_ENV === "development"`, the email adapter prints the plaintext OTP to local stdout prior to SMTP delivery for local manual testing; this output is disabled in `production`, `test`, and unset environments and is never routed through Pino, Loki, HTTP responses, PostgreSQL, or Redis.
 
 ---
 
@@ -91,35 +93,37 @@ TryTrial uses short-lived JWT access tokens paired with rotating refresh tokens 
 | Token | Lifetime | Client Storage | Server Storage |
 |---|---|---|---|
 | **Access Token (JWT)** | **15 minutes** | **In-memory** (Zustand store; never `localStorage` or `sessionStorage`) | Stateless signature verification + Redis revocation check |
-| **Refresh Token** | **7 days** | **`HttpOnly`, `Secure`, `SameSite=Lax` cookie** scoped to auth refresh/logout path | **Hashed** (`SHA-256` / HMAC) in **Redis** (`auth:refresh:<userId>:<familyId>`) |
+| **Refresh Token** | **7 days** | **`HttpOnly`, `Secure`, `SameSite=Lax` cookie (`refreshToken`)** scoped to `/api/v1/auth` | **Keyed HMAC-SHA256** (`JWT_REFRESH_SECRET`) in **Redis** (`auth:refresh:<userId>:<familyId>`) |
 
 ### 5.2 Access Token Claims and Boundaries
 
 - Access tokens contain only minimal identity claims: `sub` (`userId`), `role` (`User.role`), `jti`, `iat`, and `exp`.
 - Club manager permissions are **not** cached as static JWT claims; they are resolved dynamically from active `ClubMembership` records in PostgreSQL so membership removals and manager transfers take effect immediately.
+- Signing keys: `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` must be distinct, non-empty secrets of at least 32 characters, validated at application startup outside `NODE_ENV=test`.
 - Frontend Axios interceptors attach `Authorization: Bearer <accessToken>` and transparently trigger `POST /auth/refresh` on `401 Unauthorized` expiry responses.
 
 ### 5.3 Refresh Token Rotation and Reuse Detection
 
-1. On login or refresh, the backend creates/updates a Redis token family (`auth:refresh:<userId>:<familyId>`) storing the hashed current refresh token and 7-day TTL.
-2. Each `POST /auth/refresh` verifies the incoming refresh cookie against the stored hash, confirms `User.status === ACTIVE` in PostgreSQL, issues a new access token and a **new** refresh token, and invalidates the previous refresh token hash in the family.
-3. **Reuse detection:** If a previously rotated (invalidated) refresh token is presented again, the backend treats it as token theft, **immediately revokes the entire token family** in Redis, clears the refresh cookie, and forces full re-authentication.
+1. On login, the backend atomically creates a Redis token family (`auth:refresh:<userId>:<familyId>`) storing the keyed `HMAC-SHA256` hash (`token_hash`), `"ACTIVE"` status, and 7-day TTL, and registers `familyId` in the per-user index set (`auth:user_families:<userId>`).
+2. Each `POST /api/v1/auth/refresh` verifies `Origin`/`Referer` + double-submit CSRF tokens, verifies the refresh JWT (`JWT_REFRESH_SECRET`, expiry, `type === "refresh"`, `sub`, `fid`, `jti`), confirms `User.status === ACTIVE` in PostgreSQL (and uses the authoritative PostgreSQL `role`), issues a new access token and a **new** refresh token + CSRF token, and runs an atomic Redis Lua script to validate and replace the stored `token_hash` in the family.
+3. **Reuse detection:** If an already-rotated or invalidated refresh token is presented (or two concurrent refresh requests race on the same token), the Redis Lua script atomically marks the family `"REVOKED"` (retaining its TTL without preserving `token_hash`), removes `familyId` from `auth:user_families:<userId>`, rejects the request with `401 REFRESH_TOKEN_REUSE_DETECTED`, clears auth cookies, and forces full re-authentication.
 
 ### 5.4 Secure Cookie and CSRF Strategy
 
 Because the refresh token is stored in an `HttpOnly` cookie:
 
-- Cookie attributes: `HttpOnly; Secure` (enforced in HTTPS environments); `SameSite=Lax`; scoped path (e.g., `/api/v1/auth`).
-- Strict CORS policy: `Access-Control-Allow-Credentials: true` restricted to explicit configured frontend origin(s), never wildcard `*`.
-- **CSRF protection:** Cookie-authenticated endpoints (`POST /auth/refresh`, `POST /auth/logout`) require a **double-submit CSRF token** (`XSRF-TOKEN` readable cookie matched against `X-CSRF-Token` request header) and `Origin`/`Referer` validation.
+- Cookie parsing (`cookie-parser`) and explicit CORS (`Access-Control-Allow-Credentials: true` restricted to configured `FRONTEND_ORIGIN` entries, never wildcard `*`) are configured at application bootstrap (`app.setup.ts`).
+- Cookie names and attributes: `refreshToken` (`HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=604800`, `Secure` when `COOKIE_SECURE=true` or `NODE_ENV=production`, optional `COOKIE_DOMAIN`) and `XSRF-TOKEN` (non-`HttpOnly`, `SameSite=Lax; Path=/; Max-Age=604800`, matching `Secure`/`Domain`).
+- **CSRF protection:** Cookie-authenticated endpoints (`POST /auth/refresh`, `POST /auth/logout`) require timing-safe **double-submit CSRF validation** (`XSRF-TOKEN` readable cookie matched against `X-CSRF-Token` request header) and `Origin` (or `Referer` fallback) validation against configured `FRONTEND_ORIGIN` values (rejecting missing/untrusted origins fail-closed with `403 CSRF_TOKEN_INVALID` without clearing cookies).
+- **Selective cookie clearing:** Refresh failures caused by missing, invalid, expired, reused, suspended, or inactive sessions clear `refreshToken` and `XSRF-TOKEN` using matching attributes; CSRF/Origin rejections and `500` infrastructure errors leave existing cookies intact.
 
 ### 5.5 Logout and Immediate Suspension/Deactivation Revocation
 
-- **Single-session logout (`POST /auth/logout`):** Deletes the active Redis token family key, clears the `HttpOnly` refresh cookie, and clears the in-memory Zustand access token.
+- **Single-session logout (`POST /auth/logout`):** Requires `Origin`/`Referer` + double-submit CSRF validation, reads `refreshToken` strictly from the `HttpOnly` cookie, verifies the refresh JWT before extracting `sub`/`fid`, deletes only that session family via `REVOKE_REFRESH_FAMILY_LUA` (leaving other active sessions intact), clears `refreshToken` and `XSRF-TOKEN` cookies, and handles missing/invalid/expired refresh cookies idempotently without modifying Redis or leaving stale client cookies (while preserving cookies if CSRF/Origin fails or Redis errors).
 - **Account suspension (`BLOCKED`) or deactivation (`INACTIVE`):**
-  1. The backend deletes **all** Redis refresh token keys for `userId`.
+  1. The backend deletes **all** Redis refresh session keys for `userId` via the per-user `auth:user_families:<userId>` set index (without Redis wildcard `KEYS`/`SCAN` deletion).
   2. The backend writes `auth:revoked_user:<userId>` to Redis with a TTL at least equal to the access token lifetime (**15 minutes**).
-  3. The NestJS JWT AuthGuard checks `auth:revoked_user:<userId>` in Redis on protected requests so suspended or deactivated users lose API access **immediately**, even before their 15-minute access token expires.
+  3. The NestJS `JwtStrategy` and `JwtAuthGuard` delegate Bearer access-token validation to `AuthenticateAccessTokenUseCase`, which verifies signature/algorithm (`HS256` with `JWT_ACCESS_SECRET`), expiration, required claims (`sub`, `role`, `jti`, rejecting refresh tokens with `type` or `fid`), checks `auth:revoked_user:<userId>` in Redis, confirms `User.status === ACTIVE` and `email_verified_at != null` in PostgreSQL, and attaches `{ userId, email, role, status }` using PostgreSQL's current `role` onto `request.user` (failing closed with `500` on Redis/PostgreSQL outages).
   4. `POST /auth/refresh` also verifies `User.status === ACTIVE` in PostgreSQL before issuing new tokens.
 
 ---
@@ -224,9 +228,9 @@ TryTrial supports **Google Authentication** using **OAuth 2.0 with OpenID Connec
 
 ### 10.1 OAuth 2.0 / OIDC Flow
 
-1. **Authorization Code Flow:** TryTrial uses the OAuth 2.0 **Authorization Code flow** (with PKCE recommended) initiated via the backend (`GET /api/v1/auth/google`), requesting `openid`, `email`, and `profile` scopes.
-2. **State and Nonce Protection:** Before redirecting to Google, the backend generates cryptographically random `state` (CSRF / login-CSRF protection) and `nonce` (OIDC ID token replay protection) values, stores their cryptographic hashes in **Redis** with a short TTL (e.g., 10 minutes), binds `state` to the initiating browser session (`HttpOnly` state cookie), and enforces single-use atomic consumption on callback.
-3. **Backend Token Exchange:** On callback (`GET /api/v1/auth/google/callback`), NestJS validates `state` against Redis and exchanges the authorization `code` directly with Google over a back-channel request using `GOOGLE_CLIENT_SECRET`. The frontend never receives `GOOGLE_CLIENT_SECRET` and never directly supplies trusted Google identity claims.
+1. **Authorization Code Flow with PKCE:** TryTrial uses the OAuth 2.0 **Authorization Code flow with PKCE (`S256`)** initiated via the backend (`GET /api/v1/auth/google`), requesting `openid`, `email`, and `profile` scopes.
+2. **State, Nonce, and Cookie Binding Protection:** Before redirecting to Google, the backend generates cryptographically random `state` (CSRF / login-CSRF protection), `nonce` (OIDC ID token replay protection), PKCE `code_verifier` (`S256` challenge), and an initiating browser cookie token (`trytrial_oauth_state`, `HttpOnly; SameSite=Lax; Path=/api/v1/auth/google`), stores `stateHash`, `nonceHash`, `cookieBindingHash`, and `codeVerifier` in **Redis** (`auth:oauth:google:state:<stateHash>`) with a 10-minute TTL, and enforces single-use atomic consumption (`GET` + `DEL`) on callback.
+3. **Backend Token Exchange:** On callback (`GET /api/v1/auth/google/callback`), NestJS atomically consumes `state` in Redis, timing-safely verifies the initiating `trytrial_oauth_state` cookie binding, and exchanges the authorization `code` + PKCE `code_verifier` directly with Google over a back-channel request using `GOOGLE_CLIENT_SECRET`. The frontend never receives `GOOGLE_CLIENT_SECRET` and never directly supplies trusted Google identity claims.
 
 ### 10.2 ID Token and Claim Validation
 
@@ -235,23 +239,24 @@ Before accepting any Google identity, the backend OAuth adapter must verify the 
 - **Cryptographic signature** against Google's official JWKS public keys.
 - **Issuer (`iss`):** Must match `https://accounts.google.com` (or `accounts.google.com`).
 - **Audience (`aud`):** Must match TryTrial's configured `GOOGLE_CLIENT_ID`.
-- **Expiration (`exp`) and issued-at (`iat`):** Token must not be expired.
-- **Nonce (`nonce`):** Must match the single-use `nonce` stored in Redis for that authorization request.
+- **Expiration (`exp`):** Token must not be expired.
+- **Nonce (`nonce`):** Must match the single-use `nonce` hash stored in Redis for that authorization request via timing-safe comparison.
 - **Verified Email (`email_verified`):** `email_verified` must be strictly `true` whenever email is used for account identification or linking.
 
 Frontend-provided Google profile data or tokens must never be trusted without backend OIDC verification.
 
-### 10.3 Account Resolution, Creation, and Secure Linking
+### 10.3 Account Resolution, Creation, and Automatic Linking (Option A)
 
-- **Existing Linked Identity (`(GOOGLE, sub)`):** Look up the `User` linked to Google's immutable subject identifier (`sub`). Never rely on mutable email addresses alone once linked.
-- **Existing Unlinked Email/Password Account (No Automatic Linking):** If Google returns a verified `email` matching an existing TryTrial `User` that does **not** have a `(GOOGLE, sub)` identity linked, TryTrial must **not** automatically link or sign into that account. The user must first authenticate to the existing TryTrial account (email + password) and explicitly initiate linking while authenticated (`POST /api/v1/auth/google/link` / authenticated link flow).
-- **New Google User Registration:** If no matching `(GOOGLE, sub)` identity or TryTrial account exists, TryTrial creates a new `User` with `role = USER`, `status = ACTIVE`, and `email_verified_at = now()` (satisfied by Google's verified `email_verified = true` claim; note the proposed nullable `User.password_hash` extension in `database-design.md`), creates the `UserProfile`, and persists the `(GOOGLE, sub)` external identity atomically in one PostgreSQL transaction—preventing duplicate accounts via unique constraints on `(provider, provider_user_id)` and `User.email`.
+1. **Existing Linked Identity (`(GOOGLE, sub)`):** Lookup starts with Google's immutable subject identifier (`sub`) via `external_auth_identities(provider, provider_user_id)`. When found, TryTrial authenticates the linked `User` (preserving its existing `role`, `UserProfile`, and `status` checks). An already-linked Google identity is **never** transferred automatically to another TryTrial user.
+2. **Existing Verified Email/Password Account (Option A — Automatic Linking):** If no `(GOOGLE, sub)` identity exists and Google returns a verified `email` (`email_verified === true`) matching an existing `ACTIVE` TryTrial `User` (`email_verified_at != NULL`), TryTrial automatically creates `ExternalAuthIdentity(user_id, GOOGLE, sub)` in a PostgreSQL transaction while preserving the existing `user_id`, `password_hash`, `role`, `status`, and `UserProfile`. If that `User` already holds a different linked `GOOGLE` `sub`, the request is rejected (`409 GOOGLE_IDENTITY_ALREADY_LINKED`).
+3. **Existing Pending Verification Account (Safe Promotion — Pre-Hijacking Mitigation):** If a verified Google email matches an existing `PENDING_VERIFICATION` account (`email_verified_at == NULL`), TryTrial atomically promotes the user inside a transaction (`status = ACTIVE`, `email_verified_at = now()`, **clearing untrusted `password_hash = NULL`** so a pre-registered unverified password cannot be used to hijack the promoted account), links `(GOOGLE, sub)`, and clears stale OTP Redis keys. If an overlapping OTP verification already activated the account milliseconds earlier, the existing `ACTIVE` account's `password_hash` is preserved and `(GOOGLE, sub)` is linked normally.
+4. **New Google User Registration:** If no matching `(GOOGLE, sub)` identity or TryTrial account exists, TryTrial creates a new `User` (`role = USER`, `status = ACTIVE`, `password_hash = NULL`, `email_verified_at = now()`), creates the `UserProfile` with an auto-generated unique `user_name`, and persists `(GOOGLE, sub)` atomically in one PostgreSQL transaction—preventing duplicate accounts via database unique constraints on `(provider, provider_user_id)`, `(user_id, provider)`, `User.email`, and `UserProfile.user_name`.
 
-### 10.4 Account Status, Token Issuance, and Credential Hygiene
+### 10.4 Account Status, Token Issuance, Google Cloud Console, and Credential Hygiene
 
-- **Account-Status & Authorization Enforcement:** Google authentication never bypasses TryTrial security checks. Accounts with `User.status = BLOCKED` (administrative suspension), `INACTIVE`, or pending 30-day erasure (`erasure_requested_at != NULL`) are rejected, and all platform role, `ClubMembership`, and `UserBlock` authorization rules apply identically.
-- **TryTrial Token Issuance:** After successful verification and status checks, TryTrial issues its **own** 15-minute in-memory JWT access token and 7-day rotating `HttpOnly; Secure; SameSite=Lax` refresh cookie (with `XSRF-TOKEN` CSRF protection and Redis session storage), without placing access tokens or refresh tokens in callback URLs or query strings.
-- **Logging & Secret Hygiene:** Never expose `GOOGLE_CLIENT_SECRET` to the frontend, avoid storing Google access/refresh tokens unless explicitly justified, and never log authorization codes, Google ID tokens, client secrets, or TryTrial JWT/refresh tokens.
+- **Account-Status & Authorization Enforcement:** Google authentication never bypasses TryTrial security checks. Accounts with `User.status = BLOCKED` (administrative suspension), `INACTIVE`, or pending 30-day erasure (`erasure_requested_at != NULL`) are rejected prior to linking or token issuance, and all platform role, `ClubMembership`, and `UserBlock` authorization rules apply identically.
+- **TryTrial Token Issuance:** After successful verification and status checks, TryTrial issues its **own** 15-minute in-memory JWT access token and 7-day rotating `HttpOnly; Secure; SameSite=Lax` refresh cookie (with `XSRF-TOKEN` CSRF protection and Redis session storage), redirecting to `${FRONTEND_ORIGIN}/auth/google/callback` without placing access tokens, refresh tokens, or emails in callback URLs or query strings. On failure, cookies are cleared where appropriate and the browser is redirected to `${FRONTEND_ORIGIN}/login?oauthError=<SAFE_CODE>`.
+- **Google Cloud Console Redirect URI & Secret Hygiene:** Register `GOOGLE_CALLBACK_URL` (e.g., `http://localhost:3000/api/v1/auth/google/callback` in development, `https://<api-domain>/api/v1/auth/google/callback` in production) as an exact **Authorized redirect URI** on the OAuth Web Client, add `FRONTEND_ORIGIN` to **Authorized JavaScript origins**, keep `GOOGLE_CLIENT_SECRET` strictly on the backend, do not store Google OAuth access/refresh tokens in PostgreSQL, and never log authorization codes, PKCE verifiers, Google ID tokens, client secrets, or TryTrial JWT/refresh tokens.
 
 ### 10.5 Automatic Username Generation (Google Registration)
 

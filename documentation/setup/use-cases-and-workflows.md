@@ -124,9 +124,10 @@ The following actors interact with the Week 1 modules.
 
 **Alternative or Failure Flow:**
 
-- 60-second resend cooldown active or 5/hour resend quota exceeded: The system rejects the request and informs the user when they may request another OTP.
-- Account already verified (`ACTIVE`) or administratively suspended (`BLOCKED`): The system rejects the resend request.
-- Email delivery failure: The system clears/does not penalize the 60-second cooldown and returns a safe delivery error without leaking internal service details.
+- 60-second resend cooldown active or 5/hour resend quota exceeded: The system rejects the request (`429 OTP_RESEND_COOLDOWN`) and informs the user when they may request another OTP.
+- Unregistered email address: Returns a generic success confirmation indistinguishable from a valid resend without creating Redis records or dispatching an email (anti-enumeration).
+- Account already verified (`ACTIVE`), `INACTIVE`, or administratively suspended (`BLOCKED`): The system rejects the resend request (`409 ACCOUNT_ALREADY_VERIFIED` or `403 ACCOUNT_INACTIVE` / `403 ACCOUNT_SUSPENDED`).
+- Email delivery failure: The system atomically rolls back the resend cooldown and hourly quota reservation for that issuance and returns `503 SERVICE_UNAVAILABLE` safely without leaking internal service details. *(In local `NODE_ENV=development` only, the generated OTP is also printed to the local development terminal prior to SMTP dispatch.)*
 
 **Postconditions:**
 - A new hashed OTP with refreshed 10-minute TTL and reset attempt counter is stored in Redis, and a new 60-second resend cooldown window is active.
@@ -202,26 +203,31 @@ The following actors interact with the Week 1 modules.
 **Description:** The frontend silently rotates an expired 15-minute access token using the `HttpOnly` refresh cookie, or the user explicitly logs out to revoke the session.
 
 **Preconditions:**
-- The user holds a valid `HttpOnly` refresh token cookie and CSRF header (`X-CSRF-Token`).
+- The user holds a valid `HttpOnly` `refreshToken` cookie, readable `XSRF-TOKEN` cookie, `X-CSRF-Token` header, and trusted `Origin`/`Referer` header.
 
 **Main Flow – Refresh:**
 
-1. The frontend sends `POST /auth/refresh` with credentials and the `X-CSRF-Token` header.
-2. The backend validates the CSRF token and reads the refresh token cookie.
-3. The backend checks the hashed refresh token against Redis (`auth:refresh:<userId>:<familyId>`) and verifies `User.status = ACTIVE` in PostgreSQL.
-4. The backend issues a new 15-minute JWT access token and a **new** 7-day refresh token, invalidating the prior refresh token in Redis (token rotation).
-5. The system sets the updated `HttpOnly` refresh cookie and returns the new access token.
+1. The frontend sends `POST /api/v1/auth/refresh` with credentials and the `X-CSRF-Token` header.
+2. The backend validates `Origin`/`Referer` against `FRONTEND_ORIGIN` and performs timing-safe double-submit CSRF comparison (`X-CSRF-Token` vs `XSRF-TOKEN` cookie).
+3. The backend reads `refreshToken` from the `HttpOnly` cookie and verifies its JWT signature, expiration, `type === "refresh"`, `sub`, `fid`, and `jti`.
+4. The backend queries PostgreSQL authoritatively to confirm `User.status = ACTIVE` and reads the current `role`.
+5. The backend issues a new 15-minute access JWT, rotated 7-day refresh JWT, and new CSRF token, and executes an atomic Redis Lua script on `auth:refresh:<userId>:<familyId>` replacing the stored `token_hash`.
+6. The backend sets the rotated `refreshToken` (`HttpOnly`) and `XSRF-TOKEN` cookies and returns `{ accessToken, expiresInSeconds }` (never exposing refresh/CSRF tokens in JSON).
 
 **Main Flow – Logout:**
 
-1. The user triggers logout (`POST /auth/logout` with CSRF header).
-2. The backend deletes the active refresh token family in Redis, clears the `HttpOnly` refresh cookie, and returns success; the frontend clears the in-memory access token.
+1. The user triggers logout (`POST /auth/logout` with credentials, `X-CSRF-Token` header, and trusted `Origin`/`Referer`).
+2. The backend validates `Origin`/`Referer` and double-submit CSRF tokens (`XSRF-TOKEN` cookie vs `X-CSRF-Token` header).
+3. The backend reads `refreshToken` exclusively from the `HttpOnly` cookie and verifies its refresh JWT signature, expiry, and claims via `ITokenService`.
+4. If valid, the backend deletes only that refresh token family from Redis (`auth:refresh:<userId>:<familyId>`) and removes it from `auth:user_families:<userId>` so other active sessions remain unaffected.
+5. The backend clears `refreshToken` and `XSRF-TOKEN` cookies and returns `{ loggedOut: true }`; the frontend clears its in-memory access token.
 
 **Alternative or Failure Flow:**
 
-- Reuse of an already-rotated refresh token: The backend immediately revokes the entire token family in Redis, clears the cookie, and forces re-authentication.
-- Account is `BLOCKED` or `INACTIVE`: Reject refresh, revoke all Redis refresh sessions for the user, and clear the cookie.
-- Missing or invalid CSRF token: Reject the request.
+- Missing/invalid CSRF token or untrusted/missing `Origin`/`Referer`: Reject with `403 CSRF_TOKEN_INVALID` without clearing cookies.
+- Missing, malformed, expired, or unindexed refresh token: Reject with `401 REFRESH_TOKEN_INVALID` and clear auth cookies.
+- Reuse of an already-rotated refresh token (or concurrent race loser): Redis Lua atomically marks the token family `REVOKED`, removes it from `auth:user_families:<userId>`, returns `401 REFRESH_TOKEN_REUSE_DETECTED`, and clears auth cookies.
+- Account is `BLOCKED` or `INACTIVE`: Reject refresh (`403 ACCOUNT_SUSPENDED` / `403 ACCOUNT_INACTIVE`), revoke all Redis refresh sessions for the user + write `auth:revoked_user:<userId>`, and clear auth cookies.
 
 **Postconditions:**
 - On refresh: New access and rotated refresh tokens are issued.

@@ -1,0 +1,266 @@
+export class DomainException extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly statusCode: number,
+    public readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = new.target.name;
+  }
+}
+
+export class EmailAlreadyRegisteredException extends DomainException {
+  constructor() {
+    super(
+      "EMAIL_ALREADY_REGISTERED",
+      "An account with this email address is already registered.",
+      409,
+    );
+  }
+}
+
+export class UsernameTakenException extends DomainException {
+  constructor() {
+    super("USERNAME_TAKEN", "This username is already taken.", 409);
+  }
+}
+
+export class VerificationSetupUnavailableException extends DomainException {
+  constructor() {
+    super(
+      "SERVICE_UNAVAILABLE",
+      "Account was created in pending verification status, but verification state could not be initialized. Please retry via resend OTP.",
+      503,
+      {
+        status: "PENDING_VERIFICATION",
+        otpSent: false,
+        recoveryEndpoint: "/api/v1/auth/resend-otp",
+      },
+    );
+  }
+}
+
+export class OtpInvalidOrExpiredException extends DomainException {
+  constructor() {
+    super(
+      "OTP_INVALID_OR_EXPIRED",
+      "The verification code is invalid or has expired.",
+      400,
+    );
+  }
+}
+
+export class OtpAttemptLimitExceededException extends DomainException {
+  constructor() {
+    super(
+      "OTP_ATTEMPT_LIMIT_EXCEEDED",
+      "Maximum OTP verification attempts exceeded. Please request a new OTP.",
+      429,
+    );
+  }
+}
+
+export class AccountAlreadyVerifiedException extends DomainException {
+  constructor() {
+    super(
+      "ACCOUNT_ALREADY_VERIFIED",
+      "This account email address is already verified.",
+      409,
+    );
+  }
+}
+
+export class AccountSuspendedException extends DomainException {
+  constructor() {
+    super("ACCOUNT_SUSPENDED", "This account has been suspended.", 403);
+  }
+}
+
+export class AccountInactiveException extends DomainException {
+  constructor() {
+    super("ACCOUNT_INACTIVE", "This account is inactive.", 403);
+  }
+}
+
+export class OtpResendCooldownException extends DomainException {
+  constructor(message: string, retryAfterSeconds?: number) {
+    super(
+      "OTP_RESEND_COOLDOWN",
+      message,
+      429,
+      retryAfterSeconds !== undefined ? { retryAfterSeconds } : undefined,
+    );
+  }
+}
+
+export class OtpDeliveryUnavailableException extends DomainException {
+  constructor() {
+    super(
+      "SERVICE_UNAVAILABLE",
+      "Unable to deliver verification email at this time. Please try again shortly.",
+      503,
+      {
+        otpSent: false,
+        resendCooldownSeconds: 0,
+      },
+    );
+  }
+}
+
+export class VerificationTokenInvalidException extends DomainException {
+  constructor() {
+    super(
+      "VERIFICATION_TOKEN_INVALID",
+      "Verification token is invalid, expired, or has already been used.",
+      401,
+    );
+  }
+}
+
+export class InvalidCredentialsException extends DomainException {
+  constructor() {
+    super("INVALID_CREDENTIALS", "Invalid email or password.", 401);
+  }
+}
+
+export class AccountNotVerifiedException extends DomainException {
+  constructor() {
+    super(
+      "ACCOUNT_NOT_VERIFIED",
+      "Please verify your email address before logging in.",
+      403,
+    );
+  }
+}
+
+export class AccountErasurePendingException extends DomainException {
+  constructor(erasureRequestedAt: Date, erasureScheduledAt: Date) {
+    super(
+      "ACCOUNT_ERASURE_PENDING",
+      "Account erasure is pending during the 30-day grace period.",
+      403,
+      {
+        erasureRequestedAt: erasureRequestedAt.toISOString(),
+        erasureScheduledAt: erasureScheduledAt.toISOString(),
+      },
+    );
+  }
+}
+
+export class RefreshTokenInvalidException extends DomainException {
+  constructor() {
+    super(
+      "REFRESH_TOKEN_INVALID",
+      "Refresh token is missing, invalid, or expired.",
+      401,
+    );
+  }
+}
+
+export class RefreshTokenReuseDetectedException extends DomainException {
+  constructor() {
+    super(
+      "REFRESH_TOKEN_REUSE_DETECTED",
+      "Refresh token reuse detected. Please log in again.",
+      401,
+    );
+  }
+}
+
+export class CsrfTokenInvalidException extends DomainException {
+  constructor() {
+    super(
+      "CSRF_TOKEN_INVALID",
+      "Invalid or missing CSRF verification token.",
+      403,
+    );
+  }
+}
+
+export class AccessTokenUnauthorizedException extends DomainException {
+  constructor(
+    message = "Authentication token is missing, invalid, or expired.",
+  ) {
+    super("UNAUTHORIZED", message, 401);
+  }
+}
+
+export class PasswordResetTokenInvalidException extends DomainException {
+  constructor() {
+    super(
+      "PASSWORD_RESET_TOKEN_INVALID",
+      "Password reset token is invalid or has expired.",
+      400,
+    );
+  }
+}
+
+export class PasswordResetCooldownException extends DomainException {
+  constructor(message: string, retryAfterSeconds?: number) {
+    super(
+      "PASSWORD_RESET_COOLDOWN",
+      message,
+      429,
+      retryAfterSeconds !== undefined ? { retryAfterSeconds } : undefined,
+    );
+  }
+}
+
+export class PasswordResetFinalizationException extends DomainException {
+  constructor() {
+    super(
+      "SERVICE_UNAVAILABLE",
+      "Unable to finalize password reset state at this time. Please sign in with your updated password or request a new reset link.",
+      503,
+    );
+  }
+}
+
+export class GoogleStateInvalidException extends DomainException {
+  constructor() {
+    super(
+      "GOOGLE_STATE_INVALID",
+      "Google authentication state is missing, invalid, or expired.",
+      401,
+    );
+  }
+}
+
+export class GoogleIdTokenInvalidException extends DomainException {
+  constructor() {
+    super(
+      "GOOGLE_ID_TOKEN_INVALID",
+      "Google identity verification failed. Please try signing in again.",
+      401,
+    );
+  }
+}
+
+export class GoogleEmailNotVerifiedException extends DomainException {
+  constructor() {
+    super(
+      "GOOGLE_EMAIL_NOT_VERIFIED",
+      "Your Google account email address must be verified before signing in.",
+      403,
+    );
+  }
+}
+
+export class GoogleIdentityAlreadyLinkedException extends DomainException {
+  constructor() {
+    super(
+      "GOOGLE_IDENTITY_ALREADY_LINKED",
+      "This Google identity is already linked to another TryTrial account.",
+      409,
+    );
+  }
+}
+
+export class GoogleAuthFailedException extends DomainException {
+  constructor(
+    message = "Google authentication could not be completed. Please try again.",
+  ) {
+    super("GOOGLE_AUTH_FAILED", message, 400);
+  }
+}

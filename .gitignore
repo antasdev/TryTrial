@@ -69,3 +69,4 @@ minio-data/
 .DS_Store
 Thumbs.db
 desktop.ini
+.neon

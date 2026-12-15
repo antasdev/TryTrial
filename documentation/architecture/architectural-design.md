@@ -196,6 +196,21 @@ Important rules:
 - Dependencies should be supplied using Dependency Injection.
 - Interfaces should be owned by the layer that requires the dependency.
 
+### 5.1 Entity and Response Mapping Boundaries
+
+To prevent Prisma persistence types and internal domain fields from leaking across Clean Architecture boundaries, dedicated static mappers handle cross-layer conversions:
+
+- **Infrastructure Mappers (`backend/src/infrastructure/mappers/`):**
+  - Example: `UserPrismaMapper` (`user-prisma.mapper.ts`).
+  - Responsibilities: Convert Prisma persistence models (`User`, `UserProfile`) and Prisma enums (`UserRole`, `AccountStatus`) into clean Domain Entities (`toEntity()`, `toProfileEntity()`) and purpose-built application projections (`toCreatedPendingUser()`, `toVerificationUserRecord()`, `toLoginUserRecord()`).
+  - Security rule: `UserPrismaMapper.toEntity()` strips sensitive persistence-only attributes (such as `passwordHash` and `blockedBy`). Credentials such as `passwordHash` remain isolated to purpose-built login verification projections.
+- **Presentation Mappers (`backend/src/presentation/http/mappers/`):**
+  - Examples: `UserResponseMapper` (`user-response.mapper.ts`) and `AuthResponseMapper` (`auth-response.mapper.ts`).
+  - Responsibilities: Convert Domain Entities (`UserResponseMapper.toResponse(entity)`) or Application execution results (`AuthResponseMapper.toLoginResponse(result)`) into explicit HTTP response DTOs (`UserResponseDto`, `LoginResponseDto`), serialize `Date` values to ISO-8601 strings, handle nullable fields safely, and exclude sensitive/internal fields (such as cookie-bound `refreshToken` and `csrfToken`, `passwordHash`, or internal moderation/erasure timestamps) from HTTP JSON payloads.
+- **Data Transformation Flow:**
+  `PostgreSQL / Prisma Model` -> `Infrastructure Mapper (toEntity / projection helper)` -> `Domain Entity / Application Result` -> `Presentation Mapper (toResponse / toLoginResponse)` -> `Controller (buildEnvelope + cookies)` -> `HTTP JSON Response`.
+- **Intentionally Retained Inline Transformations:** Controllers continue inline mapping from validated Request DTOs to Application Commands, and Application use cases continue constructing flat serializable command results (such as `RegisterUserResult`, `VerifyEmailResult`, `ResendOtpResult`, and `VerificationStatusResult`) without redundant wrapper mappers.
+
 ## 6. Backend Module Architecture
 
 The backend will be divided into independent business modules.

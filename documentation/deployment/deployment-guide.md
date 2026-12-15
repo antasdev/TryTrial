@@ -626,29 +626,32 @@ TryTrial supports Google Authentication using OAuth 2.0 / OpenID Connect via the
 
 ### 19.1 Required Backend Environment Variables
 
-Add the following environment variables to the backend configuration (local `.env`, staging, and production secrets manager):
+Add the following environment variables to the backend configuration (`.env.development` for local development, staging, and production secrets manager):
 
 ```env
+FRONTEND_ORIGIN=http://localhost:5173
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
-GOOGLE_CALLBACK_URL=
+GOOGLE_CALLBACK_URL=http://localhost:3000/api/v1/auth/google/callback
 ```
 
 | Variable | Purpose |
 |---|---|
+| `FRONTEND_ORIGIN` | Allowed SPA origin(s) for CORS, CSRF validation, and Google OAuth post-callback redirects (`/auth/google/callback` or `/login?oauthError=...`) |
 | `GOOGLE_CLIENT_ID` | OAuth 2.0 Client ID issued by Google Cloud Console (used as expected `aud` claim on ID token validation) |
-| `GOOGLE_CLIENT_SECRET` | Confidential OAuth 2.0 Client Secret used exclusively by the backend during authorization code exchange |
+| `GOOGLE_CLIENT_SECRET` | Confidential OAuth 2.0 Client Secret used exclusively by the backend during authorization code + PKCE exchange |
 | `GOOGLE_CALLBACK_URL` | Exact environment-specific backend OAuth callback URI (`/api/v1/auth/google/callback`) |
 
 ### 19.2 Google Cloud Console & Environment Configuration
 
 - **Google Cloud Console Setup:** Configure an OAuth 2.0 **Web application** client in Google Cloud Console with the OAuth consent screen configured for `openid`, `email`, and `profile` scopes.
-- **Authorized Redirect URIs:** Register each environment's exact `GOOGLE_CALLBACK_URL` under **Authorized redirect URIs** in Google Cloud Console (separate OAuth client credentials are recommended per environment: local development, staging, and production).
+- **Authorized JavaScript Origins & Redirect URIs:** Register `FRONTEND_ORIGIN` under **Authorized JavaScript origins** (e.g., `http://localhost:5173` in local development) and register each environment's exact `GOOGLE_CALLBACK_URL` under **Authorized redirect URIs** in Google Cloud Console (separate OAuth client credentials are recommended per environment: local development, staging, and production).
 - **Environment-Specific URLs:**
-  - **Local development:** Uses the local backend callback URL (`http://localhost:<backend-port>/api/v1/auth/google/callback`).
-  - **Staging and production:** Must use dedicated HTTPS backend callback URLs matching the deployed API origin for each environment.
+  - **Local development:** `http://localhost:3000/api/v1/auth/google/callback`
+  - **Staging and production:** Dedicated HTTPS backend callback URLs matching the deployed API origin for each environment (e.g., `https://api.trytrial.com/api/v1/auth/google/callback`).
+- **Frontend Configuration:** The React SPA initiates login directly via `${VITE_API_BASE_URL}/auth/google` and restores its session on `/auth/google/callback` via cookies (`refreshToken` + `XSRF-TOKEN`); no `VITE_GOOGLE_CLIENT_ID` or client secret is required in `frontend/.env`.
 - **Credential Security:** Store `GOOGLE_CLIENT_SECRET` exclusively in backend environment variables or a secure cloud secrets manager. **Never** commit credentials to source control and **never** expose `GOOGLE_CLIENT_SECRET` in frontend `VITE_*` variables or browser bundles.
-- **HTTPS Requirement:** Staging and production deployments **must** enforce HTTPS on both `GOOGLE_CALLBACK_URL` and `FRONTEND_ORIGIN` so OAuth callbacks, `HttpOnly; Secure; SameSite=Lax` refresh cookies, and `XSRF-TOKEN` CSRF headers operate securely. Never log authorization codes, OAuth tokens, or client secrets.
+- **HTTPS & Cookie Domain Requirement:** Staging and production deployments **must** enforce HTTPS on both `GOOGLE_CALLBACK_URL` and `FRONTEND_ORIGIN` (`COOKIE_SECURE=true`), and keep API and SPA under the same site (or configured `COOKIE_DOMAIN`) so `HttpOnly; Secure; SameSite=Lax` refresh cookies, `trytrial_oauth_state`, and `XSRF-TOKEN` CSRF headers operate reliably. Never log authorization codes, PKCE verifiers, OAuth tokens, or client secrets.
 
 ---
 

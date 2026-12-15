@@ -254,6 +254,14 @@ flowchart TD
 - Infrastructure implementations are wired through NestJS modules (`backend/src/modules/`) via dependency injection.
 - Domain and Application business logic must never depend directly on NestJS, Prisma, Redis, email providers or external services.
 
+### 4.1 Entity and Response Mapping Flow
+
+- **Infrastructure Mapper (`backend/src/infrastructure/mappers/user-prisma.mapper.ts`):** Converts Prisma `User` and `UserProfile` models into clean domain entities via `UserPrismaMapper.toEntity()` and `UserPrismaMapper.toProfileEntity()`, converts Prisma enums (`UserPrismaMapper.toRole()`, `UserPrismaMapper.toAccountStatus()`), omits sensitive persistence-only fields (such as `passwordHash` and `blockedBy`) from `UserEntity`, and supplies projection helpers for narrow auth queries.
+- **Presentation Mappers (`backend/src/presentation/http/mappers/`):**
+  - `UserResponseMapper.toResponse(entity)` converts `UserEntity` (and nested `UserProfileEntity`) into a public `UserResponseDto` with ISO-8601 date formatting and explicit field allowlisting.
+  - `AuthResponseMapper.toLoginResponse(result)` converts `LoginExecutionResult` into `LoginResponseDto`, enforcing an HTTP boundary so `HttpOnly` cookie tokens (`refreshToken`, `csrfToken`) never enter the JSON response body while `AuthController.login()` retains cookie configuration.
+- **Flow:** `Prisma Model -> Infrastructure Mapper (toEntity) -> Domain Entity / Use Case Result -> Presentation Mapper (toResponse / toLoginResponse) -> Controller Envelope -> Client`.
+
 ## 5. Backend Request Flow
 
 A typical API request follows this flow:

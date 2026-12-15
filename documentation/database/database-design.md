@@ -435,7 +435,8 @@ JWT refresh sessions and immediate account-revocation markers are stored in **Re
 
 | Data | Description |
 |---|---|
-| Refresh session key (`auth:refresh:<userId>:<familyId>`) | Stores hashed refresh token (`token_hash`), token family status and **7-day** TTL |
+| Refresh session key (`auth:refresh:<userId>:<familyId>`) | Stores hashed refresh token (`token_hash`), token family status (`ACTIVE`/`REVOKED`) and **7-day** TTL |
+| User session family index (`auth:user_families:<userId>`) | Redis `SET` indexing active `familyId`s for the user so all sessions can be revoked atomically without wildcard `KEYS`/`SCAN` deletion |
 | Revocation key (`auth:revoked_user:<userId>`) | Set when an `ADMIN` suspends (`BLOCKED`), a user deactivates (`INACTIVE`), or an erasure request begins (TTL >= access token lifetime of **15 minutes**) |
 | Scoped erasure-action token (`auth:erasure_action:<tokenHash>`) | Short-lived hashed token enabling status check and cancellation during the 30-day erasure grace period while normal login is blocked |
 
@@ -868,35 +869,35 @@ Before implementing the Prisma schema, validate these technical details:
 - Confirm the proposed operational retention defaults (90-day proof document file purge, 30-day account erasure grace period, and 30-day Loki log retention) against applicable legal and business requirements prior to production launch.
 - Ensure object-storage lifecycle/cleanup jobs delete the physical proof file from AWS S3/MinIO (not just the database reference) and exclude records under active dispute or legal hold.
 
-## 14A. Proposed Database Extension – Google Authentication
+## 14A. Database Extension – Google Authentication
 
-To support **Google OAuth 2.0 / OpenID Connect** without altering existing Week 1 table structures prematurely, the following minimal model is proposed as a schema addition.
+To support **Google OAuth 2.0 / OpenID Connect** with **Option A — Automatic Account Linking**, the schema includes the `AuthProvider` enum and `external_auth_identities` (`ExternalAuthIdentity`) table.
 
-### 14A.1 ExternalAuthIdentity (Proposed Entity)
+### 14A.1 ExternalAuthIdentity
 
-Stores external OAuth/OIDC identity links for TryTrial users.
+Stores external OAuth/OIDC identity links for TryTrial users (`external_auth_identities`).
 
 | Field | Type | Description |
 |---|---|---|
 | `id` | UUID | Primary key |
-| `user_id` | UUID | Foreign key referencing `User.id` |
-| `provider` | ENUM | External identity provider (`GOOGLE`) |
+| `user_id` | UUID | Foreign key referencing `users.id` (`ON DELETE CASCADE`) |
+| `provider` | ENUM | `AuthProvider` (`GOOGLE`) |
 | `provider_user_id` | VARCHAR(255) | Immutable provider account subject (`sub` claim from Google ID token) |
 | `created_at` | TIMESTAMP | Link creation time |
 | `updated_at` | TIMESTAMP | Last update time |
 
 **Relationships and Constraints:**
 
-- **Relationship:** `User` `1` — `0..*` `ExternalAuthIdentity` (`user_id` references `User.id`).
+- **Relationship:** `User` `1` — `0..*` `ExternalAuthIdentity` (`user_id` references `users.id`).
 - **Composite Unique `(provider, provider_user_id)`:** Prevents the same Google account (`sub`) from creating or linking to duplicate TryTrial accounts.
 - **Composite Unique `(user_id, provider)`:** Ensures a TryTrial user links at most one account per external provider.
 - **Index on `user_id`:** Supports fast lookup of linked authentication providers for a user.
 - **No Google Token Storage:** Do **not** store Google OAuth access tokens or refresh tokens in PostgreSQL unless a future feature introduces a clearly justified Google API integration requirement.
-- **Ephemeral OAuth State / Nonce (Redis Only):** Short-lived `state` and `nonce` hashes used during the OAuth 2.0 Authorization Code flow are stored in **Redis** with automatic TTL expiry and single-use consumption, not in PostgreSQL.
+- **Ephemeral OAuth State / Nonce / PKCE (Redis Only):** `stateHash`, `nonceHash`, `cookieBindingHash`, PKCE `code_verifier`, and optional relative `redirectPath` used during the OAuth 2.0 Authorization Code flow are stored in **Redis** (`auth:oauth:google:state:<stateHash>`) with a 600-second TTL and single-use atomic consumption, not in PostgreSQL.
 
-### 14A.2 Schema Impact Note on Existing `User` Table
+### 14A.2 Schema Impact Note on `User` Table
 
-- Section 4.1 currently defines `User.password_hash` as `VARCHAR(255)` (non-null) for email/password accounts. Supporting new users who register exclusively via Google OAuth without setting a local password requires making `User.password_hash` nullable (`VARCHAR(255), nullable`) in a future Prisma migration, while preserving existing `User.email` uniqueness, `User.role`, `User.status`, `email_verified_at`, and erasure-tracking timestamps.
+- `users.password_hash` is nullable (`VARCHAR(255)`) so users who register via Google OAuth (or pending accounts safely promoted via Google login by clearing untrusted unverified passwords) can exist without a local password hash while preserving `users.email` uniqueness, `role`, `status`, `email_verified_at`, and erasure-tracking timestamps. Email/password registration continues requiring an Argon2id password hash.
 
 ### 14A.3 Automatic Username Generation and `user_name` Uniqueness
 

@@ -190,7 +190,7 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   - **Refresh token:** **7-day** lifetime, stored hashed in Redis (`auth:refresh:<userId>:<familyId>`), delivered in `HttpOnly; Secure; SameSite=Lax` cookie scoped to `/api/v1/auth`.
   - **Rotation & reuse detection:** Every refresh rotates the token; presenting an already-rotated token revokes the entire token family in Redis.
 - **CSRF & CORS:** Cookie-authenticated `/auth/refresh` and `/auth/logout` require double-submit CSRF (`XSRF-TOKEN` cookie + `X-CSRF-Token` header) and strict `FRONTEND_ORIGIN` CORS (`Access-Control-Allow-Credentials: true`).
-- **Immediate Revocation & Suspension:** `ADMIN` suspension (`User.status = BLOCKED`) or deactivation (`INACTIVE`) deletes all user refresh tokens in Redis and sets `auth:revoked_user:<userId>` (TTL ≥ 15m) so active access tokens fail immediately in the JWT guard.
+- **Immediate Revocation & Suspension:** `ADMIN` suspension (`User.status = BLOCKED`) or deactivation (`INACTIVE`) deletes all user refresh tokens in Redis and sets `auth:revoked_user:<userId>` (TTL ≥ 15m). On protected requests, `JwtAuthGuard` / `JwtStrategy` validate the `Authorization: Bearer <accessToken>` JWT via `JWT_ACCESS_SECRET` (rejecting refresh tokens), check `auth:revoked_user:<userId>` in Redis (`401 UNAUTHORIZED`), verify authoritative PostgreSQL `status === ACTIVE` (`403 ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE` / `ACCOUNT_NOT_VERIFIED`, or `401 UNAUTHORIZED` if missing), and resolve `request.user.role` from PostgreSQL while failing closed (`500 INTERNAL_SERVER_ERROR`) if Redis or PostgreSQL is unreachable.
 - **Authorization:** Backend guards/use cases enforce platform roles (`USER`, `ADMIN`), membership-based club authority (`ClubMembership.role = MANAGER`, `status = ACTIVE`), resource ownership, and directional `UserBlock` restrictions.
 - **HTTP Hardening & Logging:** `Helmet` headers, endpoint rate limiting, Zod DTO validation, and `Pino` logging that strictly redacts passwords, OTPs, tokens, presigned URLs, and unnecessary PII.
 
@@ -290,9 +290,12 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 }
 ```
 - **Failure Cases:**
-  - `429 OTP_RESEND_COOLDOWN` / `RATE_LIMIT_EXCEEDED`: Requested within 60s cooldown or >5 resends/hour.
-  - `409 ACCOUNT_ALREADY_VERIFIED`: Account is already verified.
-  - `403 ACCOUNT_SUSPENDED`: Account is `BLOCKED`.
+  - `429 OTP_RESEND_COOLDOWN` / `RATE_LIMIT_EXCEEDED`: Requested within the **60-second** cooldown, more than **5 resends/hour**, or while an OTP verification activation is currently in progress.
+  - `409 ACCOUNT_ALREADY_VERIFIED`: Account is already verified (`ACTIVE`).
+  - `403 ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE`: Account is `BLOCKED` or `INACTIVE`.
+  - `503 SERVICE_UNAVAILABLE`: Temporary email delivery outage (`{ "otpSent": false, "resendCooldownSeconds": 0 }`); resend cooldown and hourly quota are rolled back so the user can retry immediately without penalty.
+- **Anti-Enumeration Behavior:** If the submitted email is not registered, the endpoint returns the same generic `200 OK` response (`{ "otpSent": true, "otpExpiresInSeconds": 600, "resendCooldownSeconds": 60 }`) without sending an email or storing verification state.
+- **OTP Validity Rules:** Each successful resend issues a fresh 6-digit OTP with a **10-minute** (`600` seconds) expiry, resets verification attempts to `0` (max `5`), enforces a **60-second** cooldown and **5 resends per hour**, and immediately invalidates any prior OTP. *(In local `NODE_ENV=development` only, the backend also outputs the generated OTP to the local terminal before SMTP dispatch for testing convenience; this never runs in production or test environments.)*
 
 #### `POST /api/v1/auth/verification-status` — Retrieve Verification Status (Token-Based)
 
@@ -317,8 +320,10 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
+- **Field Notes:** `status`, `isVerified`, and `emailVerifiedAt` are read authoritatively from PostgreSQL (`resendAvailableAt` is `null` once verified or when no active resend cooldown remains).
 - **Failure Cases:**
-  - `401 VERIFICATION_TOKEN_INVALID`: Token is invalid, expired, or already used (consumed on first check). Returns a uniform generic error without revealing whether any email address is registered.
+  - `400 VALIDATION_ERROR`: Missing or empty `verificationToken` field.
+  - `401 VERIFICATION_TOKEN_INVALID`: Token is invalid, expired, or already used (consumed atomically on first check). Returns a uniform generic error without revealing whether any email address is registered.
 
 ### 5.2 Authentication & Session Lifecycle
 
@@ -354,18 +359,22 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
+- **Cookies Set on `200 OK`:**
+  - `refreshToken`: `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth`, `Max-Age=604800`, `Secure` when `COOKIE_SECURE=true` or `NODE_ENV=production` (optional `COOKIE_DOMAIN`). Never returned in the JSON body.
+  - `XSRF-TOKEN`: readable cookie (`httpOnly: false`), `SameSite=Lax`, `Path=/`, `Max-Age=604800`, matching `Secure`/`Domain` attributes for double-submit CSRF validation on refresh/logout endpoints.
+- **Field Notes:** Until Modules 2–3 (`PlayerProfile` and `ClubMembership`) are implemented, `hasPlayerProfile` returns `false` and `activeClubMembership` returns `null`.
 - **Failure Cases:**
-  - `401 INVALID_CREDENTIALS`: Email not found or password mismatch (generic message).
-  - `403 ACCOUNT_NOT_VERIFIED`: `status = PENDING_VERIFICATION`.
-  - `403 ACCOUNT_SUSPENDED`: `status = BLOCKED`.
-  - `403 ACCOUNT_INACTIVE`: `status = INACTIVE` (deactivated or erasure completed).
-  - `403 ACCOUNT_ERASURE_PENDING`: Account is in the 30-day erasure grace period (`erasure_requested_at != null`, `erasure_completed_at == null`, `now < erasure_scheduled_at`). Normal login is blocked (no access/refresh tokens issued); response returns non-sensitive erasure metadata (`erasureRequestedAt`, `erasureScheduledAt`) and a short-lived scoped `erasureActionToken` (hashed in Redis) for status inspection or cancellation.
+  - `401 INVALID_CREDENTIALS`: Email not found, account has no password set, or password mismatch (generic message; evaluated before account status checks to avoid enumeration).
+  - `403 ACCOUNT_NOT_VERIFIED`: `status = PENDING_VERIFICATION` or `email_verified_at == null` (only after password verification succeeds).
+  - `403 ACCOUNT_SUSPENDED`: `status = BLOCKED` (only after password verification succeeds).
+  - `403 ACCOUNT_INACTIVE`: `status = INACTIVE` (deactivated or erasure completed; only after password verification succeeds).
+  - `403 ACCOUNT_ERASURE_PENDING`: Account is in the 30-day erasure grace period (`erasure_requested_at != null`, `erasure_completed_at == null`, `now < erasure_scheduled_at`). Normal login is blocked (no access/refresh tokens issued); `error.details` returns non-sensitive erasure metadata (`erasureRequestedAt`, `erasureScheduledAt`). (`erasureActionToken` will be added alongside the account erasure cancellation/inspection endpoints.)
 
 #### `POST /api/v1/auth/refresh` — Refresh Access Token
 
-- **Purpose:** Rotate the 7-day `HttpOnly` refresh cookie against Redis (`auth:refresh:<userId>:<familyId>`), verify `User.status === ACTIVE` in PostgreSQL, and issue a new 15-minute access token and rotated refresh cookie.
-- **Authentication:** `HttpOnly` refresh cookie + `X-CSRF-Token` header
-- **Request Body:** None
+- **Purpose:** Validate `Origin`/`Referer` + double-submit CSRF protection, verify the `HttpOnly` `refreshToken` JWT, confirm `User.status === ACTIVE` in PostgreSQL, atomically rotate the refresh session in Redis (`auth:refresh:<userId>:<familyId>`), issue a new 15-minute access token, and set rotated `refreshToken` and `XSRF-TOKEN` cookies.
+- **Authentication:** `HttpOnly` `refreshToken` cookie + `XSRF-TOKEN` cookie + `X-CSRF-Token` header + trusted `Origin`/`Referer` matching `FRONTEND_ORIGIN`
+- **Request Body:** None (refresh tokens passed in the JSON body or URL are ignored)
 - **Success Response (`200 OK`):**
 ```json
 {
@@ -377,15 +386,18 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
+- **Cookies Set on `200 OK`:** Rotates both `refreshToken` (`HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth`, `Max-Age=604800`, environment `Secure`/optional `COOKIE_DOMAIN`) and `XSRF-TOKEN` (`httpOnly: false`, `SameSite=Lax`, `Path=/`, `Max-Age=604800`). Neither is returned in the JSON body.
 - **Failure Cases:**
-  - `401 REFRESH_TOKEN_INVALID` / `REFRESH_TOKEN_REUSE_DETECTED`: Missing, expired, or already-rotated refresh token (reuse revokes the entire token family in Redis and clears cookies).
-  - `403 CSRF_TOKEN_INVALID`: Missing/mismatched `X-CSRF-Token` header.
-  - `403 ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE`: Account is no longer `ACTIVE`; revokes all user sessions in Redis.
+  - `401 REFRESH_TOKEN_INVALID`: Missing/malformed/expired refresh cookie, non-refresh JWT type, missing session in Redis, or missing/unverified user (clears `refreshToken` and `XSRF-TOKEN` cookies).
+  - `401 REFRESH_TOKEN_REUSE_DETECTED`: Previously rotated or compromised refresh token replayed; atomically marks the session family `REVOKED` in Redis and clears cookies.
+  - `403 CSRF_TOKEN_INVALID`: Missing/mismatched `X-CSRF-Token` vs `XSRF-TOKEN` cookie, or missing/untrusted `Origin`/`Referer` header (does not clear existing cookies).
+  - `403 ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE`: Account is no longer `ACTIVE` in PostgreSQL; revokes all user sessions in Redis (`auth:revoked_user:<userId>`) without wildcard scans and clears cookies.
 
 #### `POST /api/v1/auth/logout` — Logout
 
-- **Purpose:** Delete the current refresh token family from Redis and clear the `HttpOnly` refresh and `XSRF-TOKEN` cookies.
-- **Authentication:** `HttpOnly` refresh cookie (or Bearer) + `X-CSRF-Token` header
+- **Purpose:** Verify `Origin`/`Referer` + double-submit CSRF protection, read the `HttpOnly` `refreshToken` cookie, verify its refresh JWT, delete only that refresh token family from Redis (`auth:refresh:<userId>:<familyId>` + remove from `auth:user_families:<userId>`), and clear `refreshToken` and `XSRF-TOKEN` cookies. Other active device sessions remain unaffected.
+- **Authentication:** `HttpOnly` `refreshToken` cookie + `XSRF-TOKEN` cookie + `X-CSRF-Token` header + trusted `Origin`/`Referer` matching `FRONTEND_ORIGIN` (refresh tokens sent in the JSON body or URL are ignored)
+- **Request Body:** None
 - **Success Response (`200 OK`):**
 ```json
 {
@@ -394,6 +406,10 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
+- **Cookies Cleared on `200 OK`:** Clears `refreshToken` (`HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth`) and `XSRF-TOKEN` (`httpOnly: false`, `SameSite=Lax`, `Path=/`). Missing, malformed, or expired refresh cookies still clear client cookies and return `200 OK { "loggedOut": true }` idempotently once CSRF/Origin passes (without acting on unverified JWT claims).
+- **Failure Cases:**
+  - `403 CSRF_TOKEN_INVALID`: Missing/mismatched `X-CSRF-Token` vs `XSRF-TOKEN` cookie, or missing/untrusted `Origin`/`Referer` (does not clear existing cookies).
+  - `500 INTERNAL_SERVER_ERROR`: Redis outage while revoking an active session family (fails safely without clearing cookies).
 
 #### `GET /api/v1/auth/me` — Retrieve Current Authenticated User
 
@@ -428,6 +444,71 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
+- **Field Notes:** `profile.profileImageUrl` maps from `UserProfile.profile_image` (or `profile: null` if no profile exists); `lastSeenAt`, `phoneNo`, `dateOfBirth`, `passwordHash`, and internal moderation/erasure metadata are omitted. Until Modules 2–3 (`PlayerProfile` and `ClubMembership`) are implemented, `hasPlayerProfile` returns `false` and `activeClubMembership` returns `null`.
+- **Failure Cases:**
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked (`auth:revoked_user:<userId>`) access token, or user record missing.
+  - `403 ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE` / `ACCOUNT_NOT_VERIFIED`: Authoritative PostgreSQL status is not `ACTIVE` or email is unverified.
+
+#### `POST /api/v1/auth/forgot-password` — Request Password Reset
+
+- **Purpose:** Accept a user email address, enforce Redis-backed anti-enumeration cooldown (`60` seconds) and hourly quota (`5` requests/hour) keyed by `sha256(email)` (`auth:password_reset:cooldown:<emailHash>`, `auth:password_reset:quota:<emailHash>`), issue an opaque cryptographically random reset token stored only as a SHA-256 hash (`auth:password_reset:token:<tokenHash>`, TTL `900` seconds / `15` minutes configurable via `PASSWORD_RESET_TTL_SECONDS`, user pointer `auth:password_reset:user:<userId>`), and send `${FRONTEND_ORIGIN}/reset-password#token=...` via retryable SMTP delivery (without logging raw tokens or URLs). Using a URL fragment prevents the secret token from being transmitted in HTTP `GET` requests or `Referer` headers. Always returns the same `200 OK` generic payload for registered active users, unknown emails, unverified/blocked/inactive accounts, and SMTP delivery failures.
+- **Authentication:** None (public; controller rate limit `@Throttle(5 req / 60s)` + per-`emailHash` Redis cooldown & hourly quota)
+- **Request Body (`ForgotPasswordRequestDto`):**
+```json
+{
+  "email": "player@example.com"
+}
+```
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "requested": true,
+    "message": "If an account with that email exists, password reset instructions have been sent."
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Anti-Enumeration & Rollback Behavior:** Unknown emails and non-eligible accounts (`PENDING_VERIFICATION`, `BLOCKED`, `INACTIVE`) skip token issuance/email delivery but consume the same `emailHash` cooldown/quota budget and return the identical `200 OK` response. If email delivery fails after `2` attempts, the issued Redis token and pointer are rolled back cleanly while cooldown and hourly quota keys are intentionally **preserved** (so registered and unknown emails exhibit identical `429 PASSWORD_RESET_COOLDOWN` behavior even during SMTP outages); logs redact tokens/secrets, and the client still receives `200 OK`.
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Malformed email format, empty string, or exceeds `255` characters.
+  - `429 PASSWORD_RESET_COOLDOWN`: Cooldown (`60s`) active or hourly limit (`5` requests/`3600s`) exceeded for `emailHash` (includes `Retry-After` / error details).
+  - `429 Too Many Requests`: NestJS route throttler triggered (`> 5` requests in `60s`).
+  - `500 INTERNAL_SERVER_ERROR`: Redis cooldown check unavailable before request processing.
+
+#### `POST /api/v1/auth/reset-password` — Complete Password Reset
+
+- **Purpose:** Atomically reserve a valid `PENDING` password reset token in Redis (`auth:password_reset:token:<tokenHash>` -> `status: "COMMITTING"` with `auth:password_reset:lock:<tokenHash>` lease), load and validate the `ACTIVE` verified user in PostgreSQL, revoke all refresh-token session families (`auth:refresh:<userId>:<familyId>`) and advance monotonic millisecond user-wide access-token revocation (`auth:revoked_user:<userId>` = `revokedBeforeMs`) pre-commit, hash `newPassword` using Argon2id, re-confirm the reservation was not superseded while hashing (`confirmResetTokenReservation`), update `User.passwordHash` in PostgreSQL, re-run monotonic revocation post-commit (closing concurrent old-password login/refresh races), and atomically transition the token to `CONSUMED` (`status: "CONSUMED"`, `KEEPTTL`, verifying both `status == "COMMITTING"` and matching `lock_token`). Does **not** automatically log the user in, while subsequent new-password logins mint `iatMs > revokedBeforeMs` so re-authentication succeeds immediately.
+- **Authentication:** None (public; single-use reset token in request body; controller throttled `@Throttle(5 req / 60s)`). Frontend extracts the `#token=` fragment into state and clears browser history via `history.replaceState`, `<meta name="referrer" content="no-referrer" />` + `Referrer-Policy: no-referrer` prevent referrer leaks, and `PinoAppLogger` redacts `token`, `newPassword`, `resetToken`, and `resetUrl`.
+- **Request Body (`ResetPasswordRequestDto`):**
+```json
+{
+  "token": "opaque-url-safe-reset-token",
+  "newPassword": "NewStrongPassword!1"
+}
+```
+  - Note: `confirmPassword` is validated on the frontend and intentionally omitted from the backend contract; `newPassword` uses the same rules as registration (`8–128` chars, uppercase, lowercase, digit, special character).
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "passwordReset": true,
+    "message": "Your password has been reset. Please sign in with your new password."
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure States & Recovery Behavior:**
+  - **Pre-commit / PostgreSQL failure:** If user validation, session revocation, Argon2id hashing, or `updatePasswordHash` fails before PostgreSQL commits the new password, `releaseResetReservation` reverts the Redis token from `COMMITTING` back to `PENDING` (matching `lock_token`) and deletes `auth:password_reset:lock:<tokenHash>` so the user can retry while the token has remaining TTL.
+  - **Partial-success failure (PostgreSQL committed, Redis `consumeResetToken` fails):** `consumeResetToken` is retried once. If Redis still fails, the reservation is **never** reverted back to `PENDING` (`status` stays `COMMITTING`, blocking all reuse/concurrency permanently until TTL expiry, and user sessions remain revoked). Returns `503 SERVICE_UNAVAILABLE` rather than falsely claiming success.
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Missing/malformed `newPassword` complexity or empty token field.
+  - `400 PASSWORD_RESET_TOKEN_INVALID`: Invalid token format, missing, expired, already `CONSUMED`, concurrent `IN_PROGRESS`/`COMMITTING` request, or non-verified/missing user.
+  - `403 ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE`: Account is `BLOCKED` or `INACTIVE` in PostgreSQL.
+  - `429 Too Many Requests`: NestJS route throttler triggered (`> 5` requests in `60s`).
+  - `503 SERVICE_UNAVAILABLE`: PostgreSQL updated the password, but Redis failed to finalize token consumption after retry (token remains locked as `COMMITTING` to prevent reuse).
 
 ### 5.3 User Profile Management
 
@@ -534,79 +615,42 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 
 ### 5.5 Google Authentication APIs (OAuth 2.0 / OpenID Connect)
 
-TryTrial supports Google sign-in, registration, and explicit authenticated account linking using the **OAuth 2.0 Authorization Code flow with OpenID Connect (OIDC)**. All Google authentication endpoints preserve TryTrial's standard response envelope, `User.status` enforcement, and JWT/refresh cookie lifecycle.
+TryTrial supports Google sign-in and registration using the **backend-driven OAuth 2.0 Authorization Code flow with PKCE (`S256`) and OpenID Connect (OIDC)** under **Option A — Automatic Account Linking**. All Google authentication endpoints preserve TryTrial's `User.status` enforcement and JWT/refresh cookie lifecycle.
 
 #### `GET /api/v1/auth/google` — Initiate Google OAuth Authentication
 
-- **Purpose:** Start the Google OAuth 2.0 / OIDC Authorization Code flow. Generates cryptographically random `state` and `nonce` values, stores their hashes in Redis with a short TTL (10 minutes), binds `state` to the browser session (`HttpOnly` OAuth state cookie), and returns a `302 Found` redirect to Google's authorization endpoint (`openid`, `email`, `profile`).
-- **Authentication:** Public (for sign-in/registration) or Bearer JWT (when explicitly initiating account linking via `POST /api/v1/auth/google/link`, below).
-- **Success Response (`302 Found`):** Redirects `Location` to `https://accounts.google.com/o/oauth2/v2/auth?...` with `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, and `nonce`.
+- **Purpose:** Start the Google OAuth 2.0 / OIDC Authorization Code flow with PKCE (`S256`). Generates cryptographically random `state`, `nonce`, PKCE `code_verifier`, and a browser binding token, stores `stateHash`, `nonceHash`, `cookieBindingHash`, `codeVerifier`, and optional validated relative `redirectPath` in Redis (`600s` TTL), sets the `trytrial_oauth_state` (`HttpOnly; SameSite=Lax; Path=/api/v1/auth/google`) cookie, and returns `302 Found` to Google's authorization endpoint (`openid`, `email`, `profile`).
+- **Authentication:** Public
+- **Query Parameters (Optional):** `redirect` (validated safe relative frontend path such as `/passport`)
+- **Success Response (`302 Found`):** Redirects `Location` to `https://accounts.google.com/o/oauth2/v2/auth?...` with `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`, and `code_challenge_method=S256`.
 
 #### `GET /api/v1/auth/google/callback` — Handle Google OAuth Callback
 
-- **Purpose:** Receive Google's authorization `code` and `state` query parameters, validate `state` (single-use Redis hash + browser state cookie), exchange `code` via back-channel using `GOOGLE_CLIENT_SECRET`, validate the OIDC `id_token` (JWKS signature, `iss`, `aud === GOOGLE_CLIENT_ID`, `exp`, `nonce` match, and `email_verified === true`), resolve or create the TryTrial account, enforce `User.status` rules, and issue TryTrial's normal 7-day `HttpOnly; Secure; SameSite=Lax` refresh cookie + `XSRF-TOKEN` cookie.
-- **Authentication:** Public OAuth callback (validated via single-use `state` and `nonce` in Redis)
-- **Query Parameters (supplied by Google):** `code` (string, required), `state` (string, required)
-- **Account Resolution & Linking Rules:**
-  - **Existing `(GOOGLE, sub)` link:** Authenticates the linked `User` (if `User.status === ACTIVE`).
-  - **Existing unlinked TryTrial account with matching email:** **Does NOT automatically link or log in.** Redirects/responds with `GOOGLE_ACCOUNT_LINK_REQUIRED`; the user must log in with their existing credentials and explicitly link Google via `POST /api/v1/auth/google/link`.
-  - **New Google user:** Creates `User` (`role = USER`, `status = ACTIVE`, `email_verified_at = now()`), `UserProfile`, and `ExternalAuthIdentity(GOOGLE, sub)` in one PostgreSQL transaction.
-- **Success Behaviour (`302 Found` to `${FRONTEND_ORIGIN}/auth/google/callback` or `200 OK` JSON in API-test mode):**
-  - Sets `HttpOnly` refresh cookie (`Path=/api/v1/auth`) and `XSRF-TOKEN` cookie. Never places JWT access tokens or refresh tokens in redirect URLs or query strings; the React SPA calls `POST /api/v1/auth/refresh` immediately after redirect to obtain its 15-minute in-memory access token.
-  - Standard JSON payload (when returned directly):
-```json
-{
-  "success": true,
-  "data": {
-    "accessToken": "<jwt-access-token>",
-    "expiresInSeconds": 900,
-    "isNewUser": false,
-    "user": {
-      "id": "550e8400-e29b-41d4-a716-446655440000",
-      "email": "player@example.com",
-      "role": "USER",
-      "status": "ACTIVE",
-      "userName": "rahul_kerala",
-      "displayName": "Rahul Menon"
-    }
-  },
-  "meta": { "requestId": "...", "timestamp": "..." }
-}
-```
-- **Failure Cases:**
-  - `400 VALIDATION_ERROR`: Missing/malformed `code` or `state` query parameters, or user denied consent at Google (`error=access_denied`).
-  - `401 GOOGLE_STATE_INVALID`: Missing, expired, mismatched, or reused `state` / `nonce`.
-  - `401 GOOGLE_ID_TOKEN_INVALID`: Invalid ID token signature, issuer, audience (`GOOGLE_CLIENT_ID`), or expired token.
-  - `403 GOOGLE_EMAIL_NOT_VERIFIED`: Google ID token claim `email_verified` is not `true`.
-  - `409 GOOGLE_ACCOUNT_LINK_REQUIRED`: Verified Google email matches an existing TryTrial account with no `(GOOGLE, sub)` link; requires prior authentication to the existing account before linking.
-  - `403 ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE` / `ACCOUNT_ERASURE_PENDING`: Existing linked TryTrial account is `BLOCKED`, `INACTIVE`, or in 30-day erasure grace period.
-
-#### `POST /api/v1/auth/google/link` — Initiate Explicit Google Account Linking (Authenticated)
-
-- **Purpose:** Allow an already-authenticated `ACTIVE` user (e.g., an existing email/password user) to explicitly link their Google account by generating a single-use, user-bound `state` + `nonce` in Redis (`intent = link`, `userId = currentUser.id`) and returning the Google authorization redirect URL. On callback (`GET /api/v1/auth/google/callback`), after full OIDC validation, the backend creates `ExternalAuthIdentity(user_id = currentUser.id, provider = GOOGLE, provider_user_id = sub)` inside a transaction.
-- **Authentication:** Required (`Bearer` JWT; `ACTIVE` account)
-- **Request Body:** None (empty JSON body `{}`)
-- **Success Response (`200 OK`):**
-```json
-{
-  "success": true,
-  "data": {
-    "authorizationUrl": "https://accounts.google.com/o/oauth2/v2/auth?..."
-  },
-  "meta": { "requestId": "...", "timestamp": "..." }
-}
-```
-- **Failure Cases:**
-  - `409 GOOGLE_IDENTITY_ALREADY_LINKED`: Either the user already has a linked `GOOGLE` identity or that Google `sub` is already linked to a different TryTrial account.
-  - `403 GOOGLE_EMAIL_NOT_VERIFIED`: Google account email is unverified.
+- **Purpose:** Receive Google's authorization `code` and `state` (or `error`) query parameters, atomically consume `state` in Redis, verify the `trytrial_oauth_state` browser cookie binding, exchange `code` + PKCE `code_verifier` via back-channel using `GOOGLE_CLIENT_SECRET`, validate the OIDC `id_token` (JWKS signature, `iss`, `aud === GOOGLE_CLIENT_ID`, `exp`, `nonce` match, non-empty `sub`, and `email_verified === true`), resolve/link/create the TryTrial account under Option A, enforce `User.status` rules, issue TryTrial's 7-day `HttpOnly; SameSite=Lax` refresh cookie (`Path=/api/v1/auth`) + `XSRF-TOKEN` cookie (`Path=/`), clear `trytrial_oauth_state`, and redirect to `${FRONTEND_ORIGIN}/auth/google/callback`.
+- **Authentication:** Public OAuth callback (validated via single-use `state`, `trytrial_oauth_state` cookie, PKCE `code_verifier`, and OIDC `nonce`)
+- **Query Parameters (supplied by Google):** `code` (string), `state` (string), or `error` (string, e.g., `access_denied`)
+- **Account Resolution & Automatic Linking Rules (Option A):**
+  - **Existing `(GOOGLE, sub)` link:** Authenticates the linked `User` (if `User.status === ACTIVE`), preserving saved `UserProfile` and `role`.
+  - **Existing `ACTIVE` email/password account with matching verified email:** Automatically inserts `ExternalAuthIdentity(GOOGLE, sub)` in a PostgreSQL transaction while preserving the existing `user_id`, `password_hash`, `role`, `status`, and `UserProfile`, then signs in.
+  - **Existing `PENDING_VERIFICATION` account with matching verified email:** Atomically promotes the account inside a transaction (`status = ACTIVE`, `email_verified_at = now()`, **clearing untrusted `password_hash = NULL`** to prevent pre-hijacking), links `(GOOGLE, sub)`, and deletes pending OTP keys in Redis.
+  - **New Google user:** Creates `User` (`role = USER`, `status = ACTIVE`, `password_hash = NULL`, `email_verified_at = now()`), `UserProfile` (with auto-generated unique `user_name`), and `ExternalAuthIdentity(GOOGLE, sub)` in one PostgreSQL transaction.
+- **Success Behaviour (`302 Found` to `${FRONTEND_ORIGIN}/auth/google/callback`):**
+  - Sets `HttpOnly` `refreshToken` cookie (`Path=/api/v1/auth`) and `XSRF-TOKEN` cookie (`Path=/`). Never places JWT access tokens, refresh tokens, or emails in redirect URLs or query strings; the React SPA calls `POST /api/v1/auth/refresh` and `GET /api/v1/auth/me` immediately on `/auth/google/callback` to obtain its 15-minute in-memory access token and user profile.
+- **Failure Behaviour (`302 Found` to `${FRONTEND_ORIGIN}/login?oauthError=<SAFE_CODE>`):**
+  - Clears `trytrial_oauth_state` (and auth cookies for invalid/suspended/inactive states) and passes only safe mapped error codes:
+    - `GOOGLE_AUTH_FAILED` (`400` semantic failure / user denied consent / unexpected callback error)
+    - `GOOGLE_STATE_INVALID` (`401` missing, expired, mismatched, or reused `state` or cookie binding)
+    - `GOOGLE_ID_TOKEN_INVALID` (`401` invalid ID token signature, issuer, audience, expiration, or `nonce`)
+    - `GOOGLE_EMAIL_NOT_VERIFIED` (`403` Google ID token `email_verified` is not `true`)
+    - `GOOGLE_IDENTITY_ALREADY_LINKED` (`409` conflicting `(GOOGLE, sub)` or existing different `GOOGLE` identity on the user)
+    - `ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE` / `ACCOUNT_ERASURE_PENDING` (`403` existing TryTrial account is `BLOCKED`, `INACTIVE`, or in 30-day erasure grace period)
 
 #### Google Authentication Endpoints Addendum
 
 | Module | HTTP Method | Endpoint | Purpose | Authentication | Required Role/Permission |
 |---|---|---|---|---|---|
-| **Auth & Users (Google)** | `GET` | `/api/v1/auth/google` | Redirect to Google OAuth 2.0 / OIDC login | Public | Guest |
-| **Auth & Users (Google)** | `GET` | `/api/v1/auth/google/callback` | Validate OAuth `state`/`code`/OIDC ID token & issue TryTrial session | OAuth `state` + `nonce` (Redis) | Verified Google email; `ACTIVE` (or new `USER`) |
-| **Auth & Users (Google)** | `POST` | `/api/v1/auth/google/link` | Initiate explicit Google linking for authenticated account | Bearer JWT | `ACTIVE` user (no prior `GOOGLE` link) |
+| **Auth & Users (Google)** | `GET` | `/api/v1/auth/google` | Redirect to Google OAuth 2.0 / OIDC login (PKCE) | Public | Guest |
+| **Auth & Users (Google)** | `GET` | `/api/v1/auth/google/callback` | Validate OAuth `state`/cookie/`code`/OIDC ID token, auto-link or create user (Option A), & issue TryTrial session | OAuth `state` + cookie + PKCE + `nonce` | Verified Google email; `ACTIVE` (or promoted `PENDING_VERIFICATION` / new `USER`) |
 
 #### Automatic Username Generation Behavior (Google Auth)
 
@@ -1186,6 +1230,7 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 | `403` | `REMOVED_PLAYER_MUST_BE_INVITED` | Player previously `REMOVED` from club attempted self-service `ClubJoinRequest` |
 | `404` | `RESOURCE_NOT_FOUND` | Requested user, profile, club, application, invitation, join request, transfer, or block not found |
 | `409` | `DUPLICATE_RESOURCE` | Generic uniqueness conflict (e.g., `USERNAME_TAKEN`, `DUPLICATE_PLAYER_POSITION`) |
+| `409` | `ACCOUNT_ALREADY_VERIFIED` | Account email address is already verified (`ACTIVE`) |
 | `409` | `EMAIL_ALREADY_REGISTERED` | Email already exists in `User` |
 | `409` | `MANAGER_APPLICATION_COOLDOWN` | Applicant rejected within the last **30 days** |
 | `409` | `MANAGER_APPLICATION_PENDING` | Applicant already has a `PENDING` `ManagerApplication` |
@@ -1205,6 +1250,7 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 | `429` | `OTP_RESEND_COOLDOWN` | Resend requested within 60-second cooldown or >5 resends/hour |
 | `429` | `RATE_LIMIT_EXCEEDED` | Endpoint rate limit exceeded |
 | `500` | `INTERNAL_SERVER_ERROR` | Unexpected server failure |
+| `503` | `SERVICE_UNAVAILABLE` | Temporary downstream email or Redis outage (`otpSent: false`) |
 
 ---
 

@@ -287,6 +287,19 @@ Never place backend secrets, JWT secrets, SMTP credentials or storage credential
 - Validate required environment variables when the backend starts.
 - Do not print secret values in application logs or CI/CD output.
 
+### 5.10 Initial Admin Seeding Variables
+
+The idempotent database seed script provisions the initial platform `ADMIN` account using environment variables rather than hardcoded credentials:
+
+| Variable | Purpose |
+|---|---|
+| `SEED_ADMIN_EMAIL` | Email address for the initial `ADMIN` account |
+| `SEED_ADMIN_PASSWORD` | Initial admin plaintext password hashed with Argon2id during seeding |
+| `SEED_ADMIN_USERNAME` | Initial `UserProfile.user_name` for the seeded `ADMIN` |
+| `SEED_ADMIN_DISPLAY_NAME` | Initial `UserProfile.display_name` for the seeded `ADMIN` |
+
+Never commit real admin seed passwords to Git or `.env.example`. Set environment-specific values securely per environment (local, staging, production) and rotate bootstrap passwords in production after initial verification.
+
 ---
 
 ## 6. Docker Configuration
@@ -375,6 +388,15 @@ Prisma is used to manage database schema changes.
 - Have a recovery plan for risky migrations.
 
 Application rollback does not automatically reverse database migrations.
+
+### 8.3 Initial Admin Seed Procedure
+
+TryTrial does **not** allow public self-registration of `ADMIN` accounts. The initial administrator account is created via a dedicated, idempotent backend seed process after database migrations:
+
+1. Read `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ADMIN_USERNAME`, and `SEED_ADMIN_DISPLAY_NAME` from the target environment configuration (fail cleanly or skip without hardcoding defaults in staging/production if unconfigured).
+2. Hash `SEED_ADMIN_PASSWORD` using **Argon2id**.
+3. Create the `User` record (`role = ADMIN`, `status = ACTIVE`, `email_verified_at = now()`) and its `UserProfile` transactionally only if the account does not already exist, making repeated seed runs idempotent without overwriting active admin state.
+4. Administrators authenticate afterward using the shared `/api/v1/auth/login` endpoint, with backend guards verifying `User.role = ADMIN` on protected admin APIs.
 
 ---
 

@@ -28,9 +28,9 @@ flowchart LR
     Browser["User Browser\n(http://localhost:8080)"]
 
     subgraph DockerHost["Docker Host (Bridge Network: trytrial-network)"]
-        Frontend["trytrial-frontend-v1\nNginx Alpine (:80 -> host :8080)\nServes React SPA + Proxies /api/"]
-        Backend["trytrial-backend-v5\nNestJS 11 on Node 24 (:3000 -> optional host :3000)"]
-        Frontend -->|"http://trytrial-backend-v5:3000/api/*"| Backend
+        Frontend["trytrial-frontend (service: frontend)\nNginx Alpine (:80 -> host :8080)\nServes React SPA + Proxies /api/"]
+        Backend["trytrial-backend (service: backend)\nNestJS 11 on Node 24 (:3000 -> optional host :3000)"]
+        Frontend -->|"http://backend:3000/api/*"| Backend
     end
 
     subgraph CloudServices["External Cloud Services (Outside Docker)"]
@@ -49,24 +49,29 @@ flowchart LR
 
 | Component | Hosted Where | Container / Service Name | Role |
 |---|---|---|---|
-| Frontend Web Server | Docker (`trytrial-network`) | `trytrial-frontend-v1` (`trytrial-frontend:v1`) | Serves built React SPA and reverse-proxies `/api/` requests |
-| Backend API Server | Docker (`trytrial-network`) | `trytrial-backend-v5` (`trytrial-backend:v5`) | Runs NestJS REST API, authentication, Prisma client, and Redis client |
+| Frontend Web Server | Docker (`trytrial-network`) | `trytrial-frontend` / service `frontend` (`trytrial-frontend:latest`) | Serves built React SPA and reverse-proxies `/api/` requests |
+| Backend API Server | Docker (`trytrial-network`) | `trytrial-backend` / service `backend` (`trytrial-backend:latest`) | Runs NestJS REST API, authentication, Prisma client, and Redis client |
 | PostgreSQL Database | External Cloud (Neon) | Neon Lakebase Postgres | Primary persistent relational store |
 | Redis Cache & Session Store | External Cloud (Upstash) | Upstash Managed Redis | Email OTPs, cooldowns, refresh-token families, revocation flags, OAuth state |
+
+### Startup Ordering & Health Check Dependency
+
+In [compose.yaml](file:///d:/workspace/trytrial/compose.yaml#L17-L44), the `backend` service defines a Node.js `healthcheck` probing `http://localhost:3000/health` (`interval: 10s`, `timeout: 5s`, `retries: 5`, `start_period: 15s`). The `frontend` service declares `depends_on: backend: condition: service_healthy`, ensuring Nginx does not start until NestJS passes its health check and can accept `/api/` proxy traffic.
 
 ---
 
 ## 3. Docker Project Structure
 
-The Docker configuration lives across `backend/` and `frontend/`:
+The Docker configuration lives across the repository root, `backend/`, and `frontend/`:
 
 | File | Purpose |
 |---|---|
+| [compose.yaml](file:///d:/workspace/trytrial/compose.yaml) | Orchestrates the `backend` and `frontend` containers on the external `trytrial-network` bridge network with healthchecks and env injection. |
 | [backend/Dockerfile](file:///d:/workspace/trytrial/backend/Dockerfile) | Two-stage build producing a lean Node.js 24 image running compiled NestJS (`dist/src/main`). |
 | [backend/.dockerignore](file:///d:/workspace/trytrial/backend/.dockerignore) | Prevents host `node_modules`, build artifacts, logs, `.git`, and `.env*` secrets from entering the backend Docker build context. |
 | [frontend/Dockerfile](file:///d:/workspace/trytrial/frontend/Dockerfile) | Two-stage build compiling the React + Vite app in Node.js 24 Alpine and serving static files with `nginx:alpine`. |
 | [frontend/.dockerignore](file:///d:/workspace/trytrial/frontend/.dockerignore) | Prevents host `node_modules`, `dist`, coverage, logs, `.git`, and `.env*` files from entering the frontend Docker build context. |
-| [frontend/nginx.conf](file:///d:/workspace/trytrial/frontend/nginx.conf) | Configures Nginx to serve the React SPA with `try_files` fallback and proxy `/api/` requests to `http://trytrial-backend-v5:3000`. |
+| [frontend/nginx.conf](file:///d:/workspace/trytrial/frontend/nginx.conf) | Configures Nginx to serve the React SPA with `try_files` fallback and proxy `/api/` requests to `http://backend:3000`. |
 
 ---
 
@@ -130,7 +135,7 @@ server {
 
     # Backend API proxy
     location /api/ {
-        proxy_pass http://trytrial-backend-v5:3000;
+        proxy_pass http://backend:3000;
         proxy_http_version 1.1;
 
         proxy_set_header Host $host;
@@ -150,7 +155,7 @@ server {
 
 ### How It Works
 
-- **Single-origin API communication:** The React app calls `/api/v1/...` on the same origin (`http://localhost:8080`). Because `location /api/` uses `proxy_pass http://trytrial-backend-v5:3000;` (without a trailing URI path), Nginx preserves the full `/api/v1/...` path when forwarding to NestJS. The browser never needs cross-origin calls to port `3000` for REST requests.
+- **Single-origin API communication:** The React app calls `/api/v1/...` on the same origin (`http://localhost:8080`). Because `location /api/` uses `proxy_pass http://backend:3000;` (without a trailing URI path), Nginx preserves the full `/api/v1/...` path when forwarding to NestJS. The browser never needs cross-origin calls to port `3000` for REST requests.
 - **Header forwarding:** Passes `Host`, `X-Real-IP`, `X-Forwarded-For`, and `X-Forwarded-Proto` over HTTP/1.1.
 - **SPA routing (`try_files`):** Requests for client-side routes such as `/login`, `/register`, `/passport`, or `/auth/google/callback` do not exist as physical files under `/usr/share/nginx/html`. `try_files $uri $uri/ /index.html;` falls back to `index.html` so React Router renders the requested route.
 - **Referrer privacy header:** Applies `Referrer-Policy: no-referrer` to responses.
@@ -180,33 +185,39 @@ Defined and documented in [backend/.env.example](file:///d:/workspace/trytrial/b
 - Inside the Docker image, `frontend/.dockerignore` excludes `.env` and `.env.*` so the build defaults `VITE_API_BASE_URL` to `/api/v1` ([api.ts](file:///d:/workspace/trytrial/frontend/src/services/api.ts#L8-L12)), matching Nginx's `location /api/` block.
 - Never store backend secrets (JWT keys, database URLs, `GOOGLE_CLIENT_SECRET`, SMTP passwords) in `VITE_*` variables because Vite inlines `VITE_*` values into client JavaScript bundles.
 
-### `.env`, `.env.example`, and `--env-file`
+### `.env.development`, `.env.example`, and `BACKEND_ENV_FILE`
 
 - `.env.example` files contain sanitized placeholder templates and are safe to commit.
 - Both `.gitignore` and `.dockerignore` exclude `.env` and `.env.*` (with `!.env.example` exceptions), ensuring secrets are never committed to Git or baked into Docker image layers (`docker history` would otherwise expose them).
-- At container launch, Docker's `--env-file ./backend/.env` flag reads key-value pairs from the host file and injects them directly into container `process.env` at runtime.
+- In [compose.yaml](file:///d:/workspace/trytrial/compose.yaml#L9-L14), `backend` loads `${BACKEND_ENV_FILE:-./backend/.env.development}` at runtime—defaulting to `backend/.env.development` for local Docker testing while letting another environment file (such as `./backend/.env`) be selected via `BACKEND_ENV_FILE` without modifying `compose.yaml`.
+- Compose overrides `NODE_ENV=production`, `COOKIE_SECURE="false"`, and `FRONTEND_ORIGIN=http://localhost:8080` in `environment:` so local container testing works over `http://localhost:8080` while preserving `backend/.env.development` for local Vite development on `:5173`.
+- Manage credentials safely by keeping development and production `.env` files separate, rotating secrets in provider dashboards whenever exposure is suspected, and never pasting or printing `.env` values in logs or terminals.
 
 ### Development vs. Docker Production Configuration
 
-| Setting | Local Dev (`npm run start:dev`) | Local Docker (`NODE_ENV=production`) |
+| Setting | Local Dev (`npm run start:dev`) | Local Docker Compose (`NODE_ENV=production`) |
 |---|---|---|
-| NestJS env source | Loads `backend/.env.development` via [app.module.ts](file:///d:/workspace/trytrial/backend/src/app.module.ts#L13-L17) | Reads injected container `process.env` (from `--env-file`) |
+| NestJS env source | Loads `backend/.env.development` via [app.module.ts](file:///d:/workspace/trytrial/backend/src/app.module.ts#L13-L17) | Reads injected container `process.env` (`${BACKEND_ENV_FILE:-./backend/.env.development}` + Compose `environment:`) |
 | Frontend origin | `http://localhost:5173` (Vite dev server) | `http://localhost:8080` (Nginx container) |
-| API routing | Vite dev proxy (`localhost:5173/api` → `localhost:3000`) | Nginx proxy (`localhost:8080/api/` → `trytrial-backend-v5:3000`) |
+| API routing | Vite dev proxy (`localhost:5173/api` → `localhost:3000`) | Nginx proxy (`localhost:8080/api/` → `backend:3000`) |
 | Cookies (`COOKIE_SECURE`) | `false` (`NODE_ENV=development`) | **Set `COOKIE_SECURE=false` for local HTTP `http://localhost:8080`**; use `true` only behind HTTPS |
+
+> [!CAUTION]
+> Never run `docker compose config` (without `--quiet`) into shared terminals, logs, or screenshots when `env_file` contains real credentials—it expands and prints every loaded secret in plain text. Use `docker compose config --quiet` to validate syntax without printing variable values.
 
 ---
 
 ## 8. Docker Network
 
-Docker's default `bridge` network does **not** provide automatic DNS resolution by container name. TryTrial uses a user-defined bridge network named **`trytrial-network`**.
+Docker's default `bridge` network does **not** provide automatic DNS resolution by container or service name. TryTrial uses a user-defined external bridge network named **`trytrial-network`**.
 
-- **Service discovery by container name:** On `trytrial-network`, Docker's embedded DNS server resolves `trytrial-backend-v5` to the backend container's internal IP address.
-- **Why `nginx.conf` uses `trytrial-backend-v5:3000`:** [frontend/nginx.conf](file:///d:/workspace/trytrial/frontend/nginx.conf#L11) configures `proxy_pass http://trytrial-backend-v5:3000;`. Therefore, the backend container **must** be named `trytrial-backend-v5` and attached to the same `trytrial-network` as `trytrial-frontend-v1`. Using `localhost:3000` inside `nginx.conf` would fail because `localhost` inside the frontend container refers to the Nginx container itself.
+- **External network reuse in Compose:** [compose.yaml](file:///d:/workspace/trytrial/compose.yaml) declares `trytrial-network` with `external: true` and `name: trytrial-network` so Docker Compose attaches both services directly to the existing `trytrial-network` instead of creating a prefixed `trytrial_trytrial-network`.
+- **Service discovery by service/container name:** On `trytrial-network`, Docker's embedded DNS resolves both the Compose service name **`backend`** and container name **`trytrial-backend`** to the backend container's internal IP address.
+- **Why `nginx.conf` uses `backend:3000`:** [frontend/nginx.conf](file:///d:/workspace/trytrial/frontend/nginx.conf#L11) configures `proxy_pass http://backend:3000;`. Using `localhost:3000` inside `nginx.conf` would fail because `localhost` inside the frontend container refers to the Nginx container itself.
 - **Container ports vs. host ports:**
   - Inside `trytrial-network`, Nginx connects to backend container port **`3000`**.
-  - On the host machine, `trytrial-frontend-v1` maps host port **`8080`** to container port **`80`** (`-p 8080:80`).
-  - `trytrial-backend-v5` can publish `-p 3000:3000` for direct host `/health` checks or OAuth callback URLs targeting `:3000`, or omit `-p 3000:3000` if all traffic enters through Nginx on `:8080`.
+  - On the host machine, `trytrial-frontend` maps host port **`8080`** to container port **`80`** (`8080:80`).
+  - `trytrial-backend` publishes `3000:3000` for direct host `/health` checks or OAuth callback URLs targeting `:3000`.
 
 ---
 
@@ -214,79 +225,66 @@ Docker's default `bridge` network does **not** provide automatic DNS resolution 
 
 Run the following commands from the repository root (`d:\workspace\trytrial`) in **PowerShell**.
 
-### 1. Create the Docker network (one-time setup)
+### Recommended: Docker Compose Workflow
 
-Creates the custom bridge network so `trytrial-frontend-v1` can resolve `trytrial-backend-v5` by name:
+Docker Compose builds both images, attaches them to `trytrial-network`, waits for the backend `/health` check to pass, and starts Nginx on port `8080`.
+
+#### 1. Ensure the external Docker network exists (one-time setup)
 
 ```powershell
 docker network create trytrial-network
 ```
 
-### 2. Build the backend image
+*(If `trytrial-network` already exists, you can skip this step.)*
 
-Builds `trytrial-backend:v5` using `backend/Dockerfile` and the `backend/` build context:
+#### 2. Validate the Compose configuration without exposing secrets
 
 ```powershell
-docker build -t trytrial-backend:v5 ./backend
+docker compose config --quiet
 ```
 
-### 3. Build the frontend image
-
-Builds `trytrial-frontend:v1` using `frontend/Dockerfile` and the `frontend/` build context:
+#### 3. Build the Compose images
 
 ```powershell
-docker build -t trytrial-frontend:v1 ./frontend
+docker compose build
 ```
 
-### 4. Start the backend container
+#### 4. Transition from legacy standalone containers (first-time switch only)
 
-Starts `trytrial-backend-v5` attached to `trytrial-network`, injects runtime variables from `backend/.env` without baking them into the image, and publishes port `3000`:
+If any earlier standalone containers exist (`trytrial-backend`, `trytrial-backend-v5`, `trytrial-frontend-v1`), remove them before starting Compose so container names and ports `3000` / `8080` do not conflict:
 
 ```powershell
-docker run -d `
-  --name trytrial-backend-v5 `
-  --network trytrial-network `
-  --env-file ./backend/.env `
-  -p 3000:3000 `
-  trytrial-backend:v5
+docker rm -f trytrial-backend trytrial-backend-v5 trytrial-frontend-v1
 ```
 
-> [!IMPORTANT]
-> Make sure `backend/.env` sets `FRONTEND_ORIGIN=http://localhost:8080` and, if testing over plain HTTP (`http://localhost:8080`), sets `COOKIE_SECURE=false` so browser auth cookies are accepted without HTTPS.
+#### 5. Start the Compose stack
 
-### 5. Start the frontend container
-
-Starts `trytrial-frontend-v1` on the same `trytrial-network` and exposes Nginx port `80` on host port `8080`:
+Uses `./backend/.env.development` by default (with `NODE_ENV=production`, `COOKIE_SECURE=false`, and `FRONTEND_ORIGIN=http://localhost:8080` configured in [compose.yaml](file:///d:/workspace/trytrial/compose.yaml)):
 
 ```powershell
-docker run -d `
-  --name trytrial-frontend-v1 `
-  --network trytrial-network `
-  -p 8080:80 `
-  trytrial-frontend:v1
+docker compose up -d
 ```
 
-### 6. Connect an already-created container to the network (if started without `--network`)
-
-If either container was created on the default `bridge` network, attach it to `trytrial-network`:
+To target another env file (such as `./backend/.env`) without modifying `compose.yaml`:
 
 ```powershell
-docker network connect trytrial-network trytrial-backend-v5
-docker network connect trytrial-network trytrial-frontend-v1
+$env:BACKEND_ENV_FILE = "./backend/.env"
+docker compose up -d
 ```
 
-### 7. Verify running containers, logs, and backend health
+#### 6. Verify running containers, logs, and backend health
 
 ```powershell
-# List running containers and published ports
-docker ps
+# Check Compose container status and health
+docker compose ps
 
 # Verify both containers appear on trytrial-network
 docker network inspect trytrial-network --format "{{range .Containers}}{{.Name}} {{end}}"
 
-# Inspect backend and frontend logs
-docker logs -f trytrial-backend-v5
-docker logs -f trytrial-frontend-v1
+# Follow logs from both services (or a single service)
+docker compose logs -f
+docker compose logs -f backend
+docker compose logs -f frontend
 
 # Check backend health endpoint on host port 3000
 Invoke-RestMethod http://localhost:3000/health
@@ -304,42 +302,62 @@ ok     trytrial-backend
 
 ## 10. Application Testing
 
-1. **Verify the frontend in a browser:**
-   Open `http://localhost:8080`. Confirm the React app loads and direct navigation to routes such as `http://localhost:8080/login` does not return a `404` (verifying `try_files` in Nginx).
-2. **Verify backend health directly:**
+1. **Verify container statuses and health checks:**
+   ```powershell
+   docker compose ps
+   ```
+   Confirm `trytrial-backend` shows `(healthy)` on `3000:3000` and `trytrial-frontend` is `Up` on `8080:80`.
+2. **Verify the frontend in a browser:**
+   Open `http://localhost:8080`. Confirm the React app loads and direct navigation to routes such as `http://localhost:8080/login` returns `200` rather than `404` (verifying `try_files` in Nginx).
+3. **Verify backend health directly:**
    ```powershell
    Invoke-RestMethod http://localhost:3000/health
    ```
-3. **Verify frontend-to-backend communication through Nginx:**
-   Test an unauthenticated `/api/v1` route on port `8080` (expecting a NestJS JSON envelope or HTTP redirect rather than an Nginx `502`/`404`):
+4. **Verify frontend-to-backend communication through Nginx:**
+   Test `/api/v1` endpoints through Nginx on `http://localhost:8080` to confirm requests resolve `http://backend:3000` and reach NestJS + Neon PostgreSQL:
    ```powershell
-   # Should hit NestJS AuthController through Nginx and return 401/400 JSON or 302 for Google OAuth
+   # Unauthenticated protected route check (expects 401 UNAUTHORIZED JSON from NestJS)
    try { Invoke-WebRequest http://localhost:8080/api/v1/auth/me } catch { $_.Exception.Response.StatusCode }
+
+   # Invalid login check (expects 401 INVALID_CREDENTIALS JSON rather than 500)
+   try {
+     Invoke-WebRequest -Method POST -Uri http://localhost:8080/api/v1/auth/login `
+       -ContentType "application/json" `
+       -Headers @{ Origin = "http://localhost:8080" } `
+       -Body '{"email":"nonexistent@example.com","password":"InvalidPass123!"}'
+   } catch { $_.Exception.Response.StatusCode }
    ```
-   Or check Nginx access logs while browsing `http://localhost:8080`:
+   Or inspect Nginx logs while browsing `http://localhost:8080`:
    ```powershell
-   docker logs --tail 50 trytrial-frontend-v1
+   docker compose logs --tail 50 frontend
    ```
-4. **Verify Google OAuth with the Docker frontend origin:**
-   - Ensure `backend/.env` has `FRONTEND_ORIGIN=http://localhost:8080`.
-   - Ensure `GOOGLE_CALLBACK_URL` in `backend/.env` matches an Authorized redirect URI configured in Google Cloud Console (either `http://localhost:8080/api/v1/auth/google/callback` routed through Nginx, or `http://localhost:3000/api/v1/auth/google/callback` if port `3000` is published).
+5. **Verify Google OAuth with the Docker frontend origin:**
+   - [compose.yaml](file:///d:/workspace/trytrial/compose.yaml) sets `FRONTEND_ORIGIN=http://localhost:8080`.
+   - Ensure `GOOGLE_CALLBACK_URL` in the selected backend env file matches an Authorized redirect URI configured in Google Cloud Console (either `http://localhost:8080/api/v1/auth/google/callback` routed through Nginx, or `http://localhost:3000/api/v1/auth/google/callback` since port `3000` is published).
    - Click **Continue with Google** on `http://localhost:8080/login` and verify it redirects to `accounts.google.com` and returns to `http://localhost:8080/auth/google/callback`.
-5. **Verify Neon PostgreSQL and Upstash Redis connectivity:**
-   Watch `docker logs trytrial-backend-v5` for successful startup without `DATABASE_URL` or Redis connection errors, then test registration or login via `http://localhost:8080` (which writes/reads Neon Postgres via `PrismaService` and stores OTP/session state in Upstash via `RedisClientService`).
+6. **Verify Neon PostgreSQL and Upstash Redis connectivity:**
+   Watch `docker compose logs backend` for successful startup without `DATABASE_URL` or Redis connection errors, then test registration or login via `http://localhost:8080` (which writes/reads Neon Postgres via `PrismaService` and stores OTP/session state in Upstash via `RedisClientService`).
 
 ---
 
 ## 11. Container Management
 
+### Docker Compose Commands (Recommended)
+
 | Action | PowerShell Command | What It Does |
 |---|---|---|
-| Stop containers | `docker stop trytrial-frontend-v1 trytrial-backend-v5` | Sends `SIGTERM` and stops both containers without deleting them or their configuration. |
-| Start existing containers | `docker start trytrial-backend-v5 trytrial-frontend-v1` | Starts previously created/stopped containers with their existing flags and `--env-file` environment. |
-| Restart containers | `docker restart trytrial-backend-v5 trytrial-frontend-v1` | Stops and starts the containers (note: `--env-file` changes on disk require removing and re-running `docker run`, not `docker restart`). |
-| Remove containers | `docker rm -f trytrial-frontend-v1 trytrial-backend-v5` | Deletes the container instances (required before reusing the same `--name` or changing `--env-file` / `-p` flags). |
-| Remove images | `docker rmi trytrial-frontend:v1 trytrial-backend:v5` | Deletes the built images from local Docker storage once no containers reference them. |
-| Rebuild backend after code changes | `docker build -t trytrial-backend:v5 ./backend` | Rebuilds `trytrial-backend:v5`, then remove and re-run `trytrial-backend-v5` to apply the new image. |
-| Rebuild frontend after code changes | `docker build -t trytrial-frontend:v1 ./frontend` | Rebuilds `trytrial-frontend:v1`, then remove and re-run `trytrial-frontend-v1`. |
+| Validate config safely | `docker compose config --quiet` | Validates `compose.yaml` syntax and variable resolution without printing secret values. |
+| Build / rebuild images | `docker compose build` | Rebuilds `trytrial-backend:latest` and `trytrial-frontend:latest` from `./backend` and `./frontend`. |
+| Start stack in background | `docker compose up -d` | Creates/starts `trytrial-backend` (waits until healthy) and `trytrial-frontend` on `trytrial-network`. |
+| Rebuild and start | `docker compose up -d --build` | Rebuilds changed images and recreates affected containers in one command. |
+| Stop containers | `docker compose stop` | Stops running Compose containers without removing them or their configuration. |
+| Start stopped containers | `docker compose start` | Starts existing stopped Compose containers without recreating them. |
+| Restart containers | `docker compose restart` | Restarts running Compose services (note: `.env*` file changes require `docker compose up -d --force-recreate`). |
+| View running containers | `docker compose ps` | Lists Compose containers, health check status, and published host ports. |
+| View backend logs | `docker compose logs -f backend` | Streams NestJS stdout/stderr logs from `trytrial-backend`. |
+| View frontend logs | `docker compose logs -f frontend` | Streams Nginx access and error logs from `trytrial-frontend`. |
+| Stop and remove containers | `docker compose down` | Stops and removes Compose-managed containers and Compose-created resources; **does not** remove the external `trytrial-network` or delete any data in external Neon PostgreSQL or Upstash Redis. |
+| Remove built images | `docker rmi trytrial-frontend:latest trytrial-backend:latest` | Deletes the Compose-built images from local Docker storage once no containers reference them. |
 
 ---
 
@@ -347,16 +365,19 @@ ok     trytrial-backend
 
 | Issue | Likely Cause | Resolution |
 |---|---|---|
-| **`ECONNREFUSED`** | Target service/container is not listening on the requested port or interface (`localhost` IPv6 `::1` vs IPv4 `127.0.0.1`), or backend crashed on startup. | Check `docker ps` and `docker logs trytrial-backend-v5`; confirm backend started cleanly (`Nest application successfully started`). |
-| **Port already allocated (`3000` or `8080`)** | Local `npm run start:dev`, another container, or another service is already bound to port `3000` or `8080`. | Check with `Get-NetTCPConnection -LocalPort 3000,8080` and `docker ps -a`; stop the conflicting local process or container before `docker run`. |
-| **Backend container exits unexpectedly** | Startup validation error in `JwtAuthTokenService`, `CryptoOtpService`, `GoogleOAuthService`, `NodemailerEmailSender`, or `PrismaService`. | Run `docker logs trytrial-backend-v5` to inspect the exact startup error message. |
-| **Missing environment variables** | Container started without `--env-file ./backend/.env`, misspelled key in `.env`, or `docker restart` used after editing `.env`. | Ensure `--env-file ./backend/.env` is passed to `docker run`; recreate the container (`docker rm -f` + `docker run`) after `.env` edits. |
-| **Database connection failures** | Invalid/expired Neon `DATABASE_URL`, missing `?sslmode=require`, suspended Neon compute, or container network egress issue. | Verify `DATABASE_URL` in `backend/.env` (pooled `-pooler` Neon URL) and confirm host network connectivity to Neon. |
+| **`ECONNREFUSED`** | Target service/container is not listening on the requested port or interface (`localhost` IPv6 `::1` vs IPv4 `127.0.0.1`), or backend crashed on startup. | Check `docker compose ps` and `docker compose logs backend`; confirm backend started cleanly (`Nest application successfully started`). |
+| **Port already allocated (`3000` or `8080`)** | Local `npm run start:dev`, legacy `trytrial-backend-v5` / `trytrial-frontend-v1` containers, or another service is already bound to port `3000` or `8080`. | Check with `Get-NetTCPConnection -LocalPort 3000,8080` and `docker ps -a`; stop/remove conflicting processes or legacy containers before `docker compose up -d`. |
+| **Container name conflict** | An older stopped container (`trytrial-backend` or `trytrial-frontend`) already exists. | Run `docker rm -f trytrial-backend trytrial-frontend` before starting Compose. |
+| **Backend health check failing** | NestJS failed startup validation, crashed, or took longer than `start_period` (`15s`) + retries before binding port `3000`, preventing `frontend` from starting. | Inspect `docker compose logs backend` and `docker inspect --format "{{json .State.Health}}" trytrial-backend` (without printing env) to see why `/health` is failing. |
+| **Backend container exits unexpectedly** | Startup validation error in `JwtAuthTokenService`, `CryptoOtpService`, `GoogleOAuthService`, `NodemailerEmailSender`, or `PrismaService`. | Run `docker compose logs backend` to inspect the exact startup error message. |
+| **Missing environment variables** | Missing `BACKEND_ENV_FILE` target, misspelled key in `.env*`, or `docker compose restart` used after editing `.env*`. | Verify the target env file exists and recreate the container (`docker compose up -d --force-recreate`) after `.env*` edits. |
+| **Database connection failures** | Invalid/expired Neon `DATABASE_URL`, missing `?sslmode=require`, suspended Neon compute, or target database missing Prisma migrations. | Verify `DATABASE_URL` (pooled `-pooler` Neon URL) and confirm migrations have been applied to the targeted branch. |
+| **Redis connection failures** | Invalid or rotated Upstash token in `REDIS_URL`, missing `rediss://` TLS scheme, or outbound network block. | Verify `REDIS_URL` uses `rediss://...` with the current Upstash password, then recreate `backend` (`docker compose up -d --force-recreate`) and inspect `docker compose logs backend`. |
 | **Prisma generation errors** | `prisma/` or `prisma7.config.ts` missing from Docker build context, or `postinstall` skipped before `npm run build`. | Confirm `COPY prisma ./prisma`, `COPY prisma7.config.ts ./`, and `RUN npm ci` run in order inside [backend/Dockerfile](file:///d:/workspace/trytrial/backend/Dockerfile#L9-L13). |
 | **Frontend API proxy errors (`404` or wrong target)** | `VITE_API_BASE_URL` baked incorrectly, or Nginx `location /api/` mismatched. | Ensure `.dockerignore` excludes local `.env` so Docker builds default `VITE_API_BASE_URL` to `/api/v1`. |
-| **Docker network errors (`host not found in upstream`)** | Containers are on different networks, or backend container is not named `trytrial-backend-v5`. | Ensure `trytrial-network` exists and both containers are attached (`docker network inspect trytrial-network`). |
-| **Nginx `502 Bad Gateway`** | Nginx reached `trytrial-network`, but `trytrial-backend-v5:3000` is stopped, still booting, or crashed. | Check `docker ps` and `docker logs trytrial-backend-v5` to confirm NestJS is listening on port `3000`. |
-| **Google OAuth redirect mismatch / lost cookies** | `GOOGLE_CALLBACK_URL` does not match Google Cloud Console, `FRONTEND_ORIGIN` points to `:5173` instead of `:8080`, or `COOKIE_SECURE` defaults to `true` over HTTP. | Set `FRONTEND_ORIGIN=http://localhost:8080`, set `COOKIE_SECURE=false` for local HTTP Docker testing, and match `GOOGLE_CALLBACK_URL` in Google Cloud Console. |
+| **Docker network errors (`host not found in upstream`)** | `trytrial-network` missing or containers on different networks. | Ensure external `trytrial-network` exists (`docker network create trytrial-network`) and verify via `docker network inspect trytrial-network`. |
+| **Nginx `502 Bad Gateway`** | Nginx reached `trytrial-network`, but `backend:3000` (`trytrial-backend`) is stopped, still booting, or crashed. | Check `docker compose ps` and `docker compose logs backend` to confirm NestJS is healthy on port `3000`. |
+| **Google OAuth redirect mismatch / lost cookies** | `GOOGLE_CALLBACK_URL` does not match Google Cloud Console, `FRONTEND_ORIGIN` points to `:5173` instead of `:8080`, or `COOKIE_SECURE` defaults to `true` over HTTP. | Keep `FRONTEND_ORIGIN=http://localhost:8080` and `COOKIE_SECURE=false` for local HTTP Docker testing, and match `GOOGLE_CALLBACK_URL` in Google Cloud Console. |
 
 ---
 
@@ -377,16 +398,15 @@ ok     trytrial-backend
 
 - **PostgreSQL** is hosted on **Neon Cloud** (accessed via Prisma 7 + `@prisma/adapter-neon`).
 - **Redis** is hosted on **Upstash Cloud** (accessed via `ioredis` over TLS).
-- **Frontend** (`trytrial-frontend:v1`) and **Backend** (`trytrial-backend:v5`) are containerized with multi-stage Dockerfiles.
-- **Nginx** serves the React SPA and reverse-proxies `/api/` traffic to `trytrial-backend-v5:3000` over `trytrial-network`.
+- **Frontend** (`trytrial-frontend:latest`) and **Backend** (`trytrial-backend:latest`) are containerized with multi-stage Dockerfiles and orchestrated via [compose.yaml](file:///d:/workspace/trytrial/compose.yaml) with a backend `/health` check and `restart: unless-stopped`.
+- **Nginx** serves the React SPA and reverse-proxies `/api/` traffic to `backend:3000` over the external `trytrial-network`.
 
 ### Limitations and Required Additions for Full Production Deployment
 
 The following are **not yet implemented** in the current repository and would be needed for production:
 
-- **No `docker-compose.yml`:** Containers and `trytrial-network` are currently built and started with individual `docker` CLI commands.
 - **No TLS/HTTPS termination in Nginx:** [frontend/nginx.conf](file:///d:/workspace/trytrial/frontend/nginx.conf) listens only on plain HTTP port `80`.
-- **No Docker `HEALTHCHECK` directives or restart policies:** Neither Dockerfile defines `HEALTHCHECK`, and container commands above do not include `--restart unless-stopped` or an orchestrator (ECS, Cloud Run, Kubernetes).
-- **No automated migration step on deploy:** `prisma migrate deploy` must be executed separately in CI/CD before starting updated backend containers.
-- **Static container hostname in `nginx.conf`:** `proxy_pass http://trytrial-backend-v5:3000;` assumes a single backend container named `trytrial-backend-v5`; multi-instance load balancing would require an `upstream` block or platform service discovery.
+- **No Dockerfile-embedded `HEALTHCHECK`:** Healthcheck orchestration is configured in [compose.yaml](file:///d:/workspace/trytrial/compose.yaml) for the backend service rather than inside the `Dockerfile`s themselves.
+- **No automated migration step on deploy:** `prisma migrate deploy` must be executed separately in CI/CD before starting updated backend containers against production (e.g., AWS RDS).
+- **Static single-upstream `proxy_pass`:** `proxy_pass http://backend:3000;` targets a single Compose `backend` service instance; multi-instance production load balancing would require an ingress load balancer or upstream configuration.
 - **Object storage & observability pipelines:** Week 2+ S3/MinIO object storage and Prometheus/Grafana/Loki log shipping from [deployment-guide.md](file:///d:/workspace/trytrial/documentation/deployment/deployment-guide.md) are not wired into the current Docker setup.

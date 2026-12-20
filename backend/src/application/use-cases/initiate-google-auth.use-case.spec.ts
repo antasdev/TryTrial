@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ICryptoService } from "../interfaces/crypto-service.interface";
 import type { IGoogleOAuthClient } from "../interfaces/google-oauth-client.interface";
 import type { IOAuthStateStore } from "../interfaces/oauth-state-store.interface";
 import type { IOtpService } from "../interfaces/otp-service.interface";
@@ -8,6 +9,7 @@ describe("InitiateGoogleAuthUseCase", () => {
   let googleOAuthClient: jest.Mocked<IGoogleOAuthClient>;
   let oauthStateStore: jest.Mocked<IOAuthStateStore>;
   let otpService: jest.Mocked<IOtpService>;
+  let cryptoService: jest.Mocked<ICryptoService>;
   let useCase: InitiateGoogleAuthUseCase;
 
   beforeEach(() => {
@@ -37,6 +39,13 @@ describe("InitiateGoogleAuthUseCase", () => {
       consumeState: jest.fn(),
     };
 
+    cryptoService = {
+      createPkceCodeChallenge: jest.fn((verifier: string) =>
+        createHash("sha256").update(verifier).digest("base64url"),
+      ),
+      constantTimeEquals: jest.fn(),
+    };
+
     googleOAuthClient = {
       buildAuthorizationUrl: jest
         .fn()
@@ -50,6 +59,7 @@ describe("InitiateGoogleAuthUseCase", () => {
       googleOAuthClient,
       oauthStateStore,
       otpService,
+      cryptoService,
     );
   });
 
@@ -78,6 +88,9 @@ describe("InitiateGoogleAuthUseCase", () => {
       ttlSeconds: 600,
     });
 
+    expect(cryptoService.createPkceCodeChallenge).toHaveBeenCalledWith(
+      "raw-code-verifier-003",
+    );
     expect(googleOAuthClient.buildAuthorizationUrl).toHaveBeenCalledWith({
       state: "raw-state-token-001",
       nonce: "raw-nonce-token-002",

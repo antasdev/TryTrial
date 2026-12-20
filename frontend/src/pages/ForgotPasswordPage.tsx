@@ -1,10 +1,11 @@
-import { AuthLayout } from '../components/auth/AuthLayout';
-import { ForgotPasswordForm } from '../components/auth/ForgotPasswordForm';
+import { ForgotPasswordForm } from '../components/organisms/auth/ForgotPasswordForm';
+import { BrandingSection } from '../components/organisms/branding/BrandingSection';
+import { AuthenticationTemplate } from '../components/templates/AuthenticationTemplate';
 
 export function ForgotPasswordPage() {
   return (
-    <AuthLayout>
+    <AuthenticationTemplate branding={<BrandingSection />}>
       <ForgotPasswordForm />
-    </AuthLayout>
+    </AuthenticationTemplate>
   );
 }

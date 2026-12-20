@@ -329,6 +329,10 @@ export function useRegistrationFlow() {
     ],
   );
 
+  const startGoogleAuth = useCallback((redirectPath?: string): void => {
+    authService.startGoogleAuth(redirectPath);
+  }, []);
+
   return {
     pendingEmail,
     accountStatus,
@@ -352,6 +356,7 @@ export function useRegistrationFlow() {
     syncVerificationStatusOnce,
     submitOtpVerification,
     requestResendOtp,
+    startGoogleAuth,
     resetRegistrationFlow,
   };
 }

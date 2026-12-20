@@ -18,6 +18,7 @@ import type {
 } from "../../domain/repositories/google-auth.repository.interface";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
 import type { IAuthSessionStore } from "../interfaces/auth-session-store.interface";
+import type { ICryptoService } from "../interfaces/crypto-service.interface";
 import type { IGoogleOAuthClient } from "../interfaces/google-oauth-client.interface";
 import type { IOAuthStateStore } from "../interfaces/oauth-state-store.interface";
 import type { IOtpService } from "../interfaces/otp-service.interface";
@@ -39,6 +40,7 @@ describe("HandleGoogleCallbackUseCase", () => {
   let verificationStore: {
     clearPendingVerification: jest.Mock<Promise<void>, [string]>;
   };
+  let cryptoService: jest.Mocked<ICryptoService>;
   let useCase: HandleGoogleCallbackUseCase;
 
   const baseUserRecord: GoogleAuthUserRecord = {
@@ -135,6 +137,13 @@ describe("HandleGoogleCallbackUseCase", () => {
         .mockResolvedValue(undefined),
     };
 
+    cryptoService = {
+      createPkceCodeChallenge: jest.fn(),
+      constantTimeEquals: jest.fn(
+        (left: string, right: string) => left === right,
+      ),
+    };
+
     useCase = new HandleGoogleCallbackUseCase(
       googleOAuthClient,
       oauthStateStore,
@@ -144,6 +153,7 @@ describe("HandleGoogleCallbackUseCase", () => {
       authSessionStore,
       logger,
       verificationStore as unknown as IVerificationStore,
+      cryptoService,
     );
   });
 

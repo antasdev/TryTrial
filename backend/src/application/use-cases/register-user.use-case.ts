@@ -19,10 +19,7 @@ const VERIFICATION_TOKEN_TTL_SECONDS = 600;
 const RESEND_COOLDOWN_SECONDS = 60;
 const MAX_OTP_ATTEMPTS = 5;
 
-/**
- * Coordinates Week 1 user registration, transactional persistence,
- * Redis-backed OTP/token creation, and out-of-transaction email dispatch.
- */
+
 export class RegisterUserUseCase {
   constructor(
     private readonly userRepository: IUserRepository,

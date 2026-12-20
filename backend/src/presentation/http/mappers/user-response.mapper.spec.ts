@@ -1,4 +1,4 @@
-import type {
+ import type {
   UserEntity,
   UserProfileEntity,
 } from "../../../domain/entities/user.entity";

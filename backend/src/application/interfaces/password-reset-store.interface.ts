@@ -45,7 +45,7 @@ export interface IPasswordResetStore {
   reserveResetToken(
     input: ReservePasswordResetTokenInput,
   ): Promise<ReservePasswordResetTokenOutcome>;
-  confirmResetTokenReservation?(
+  confirmResetTokenReservation(
     tokenHash: string,
     lockToken: string,
   ): Promise<boolean>;

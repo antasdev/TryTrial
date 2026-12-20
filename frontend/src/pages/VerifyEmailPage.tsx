@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { AuthLayout } from '../components/auth/AuthLayout';
-import { OTPVerificationForm } from '../components/auth/OTPVerificationForm';
+import { OTPVerificationForm } from '../components/organisms/auth/OTPVerificationForm';
+import { BrandingSection } from '../components/organisms/branding/BrandingSection';
+import { AuthenticationTemplate } from '../components/templates/AuthenticationTemplate';
 import { useRegistrationFlow } from '../hooks/useRegistrationFlow';
 import { useAuthStore } from '../store/auth.store';
 
@@ -14,8 +15,8 @@ export function VerifyEmailPage() {
   }, [splashCompleted, syncVerificationStatusOnce]);
 
   return (
-    <AuthLayout>
+    <AuthenticationTemplate branding={<BrandingSection />}>
       <OTPVerificationForm />
-    </AuthLayout>
+    </AuthenticationTemplate>
   );
 }

@@ -6,10 +6,15 @@ import {
   APP_LOGGER,
   type IAppLogger,
 } from "../../application/interfaces/app-logger.interface";
+import { AUTHENTICATE_ACCESS_TOKEN_USE_CASE } from "../../application/interfaces/authenticate-access-token-use-case.interface";
 import {
   AUTH_SESSION_STORE,
   type IAuthSessionStore,
 } from "../../application/interfaces/auth-session-store.interface";
+import {
+  CRYPTO_SERVICE,
+  type ICryptoService,
+} from "../../application/interfaces/crypto-service.interface";
 import {
   EMAIL_SENDER,
   type IEmailSender,
@@ -77,6 +82,7 @@ import { CryptoOtpService } from "../../infrastructure/security/crypto-otp.servi
 import { GoogleOAuthService } from "../../infrastructure/security/google-oauth.service";
 import { JwtAuthTokenService } from "../../infrastructure/security/jwt-auth-token.service";
 import { JwtStrategy } from "../../infrastructure/security/jwt.strategy";
+import { NodeCryptoService } from "../../infrastructure/security/node-crypto.service";
 import { AuthController } from "../../presentation/http/controllers/auth.controller";
 import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
 
@@ -104,6 +110,10 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
     {
       provide: OTP_SERVICE,
       useClass: CryptoOtpService,
+    },
+    {
+      provide: CRYPTO_SERVICE,
+      useClass: NodeCryptoService,
     },
     {
       provide: TOKEN_SERVICE,
@@ -298,6 +308,10 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
       inject: [TOKEN_SERVICE, AUTH_SESSION_STORE, USER_REPOSITORY, APP_LOGGER],
     },
     {
+      provide: AUTHENTICATE_ACCESS_TOKEN_USE_CASE,
+      useExisting: AuthenticateAccessTokenUseCase,
+    },
+    {
       provide: ForgotPasswordUseCase,
       useFactory: (
         userRepository: IUserRepository,
@@ -370,13 +384,20 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
         googleOAuthClient: IGoogleOAuthClient,
         oauthStateStore: IOAuthStateStore,
         otpService: IOtpService,
+        cryptoService: ICryptoService,
       ) =>
         new InitiateGoogleAuthUseCase(
           googleOAuthClient,
           oauthStateStore,
           otpService,
+          cryptoService,
         ),
-      inject: [GOOGLE_OAUTH_CLIENT, OAUTH_STATE_STORE, OTP_SERVICE],
+      inject: [
+        GOOGLE_OAUTH_CLIENT,
+        OAUTH_STATE_STORE,
+        OTP_SERVICE,
+        CRYPTO_SERVICE,
+      ],
     },
     {
       provide: HandleGoogleCallbackUseCase,
@@ -389,6 +410,7 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
         authSessionStore: IAuthSessionStore,
         logger: IAppLogger,
         verificationStore: IVerificationStore,
+        cryptoService: ICryptoService,
       ) =>
         new HandleGoogleCallbackUseCase(
           googleOAuthClient,
@@ -399,6 +421,7 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
           authSessionStore,
           logger,
           verificationStore,
+          cryptoService,
         ),
       inject: [
         GOOGLE_OAUTH_CLIENT,
@@ -409,6 +432,7 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
         AUTH_SESSION_STORE,
         APP_LOGGER,
         VERIFICATION_STORE,
+        CRYPTO_SERVICE,
       ],
     },
     JwtStrategy,
@@ -424,6 +448,7 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
     LogoutUseCase,
     GetCurrentUserUseCase,
     AuthenticateAccessTokenUseCase,
+    AUTHENTICATE_ACCESS_TOKEN_USE_CASE,
     ForgotPasswordUseCase,
     ResetPasswordUseCase,
     InitiateGoogleAuthUseCase,

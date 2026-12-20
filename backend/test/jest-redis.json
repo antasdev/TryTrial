@@ -1,23 +1,5 @@
 {
-  "moduleFileExtensions": ["js", "json", "ts"],
-  "rootDir": ".",
-  "testEnvironment": "node",
-  "testRegex": ".redis-spec.ts$",
-  "moduleNameMapper": {
-    "^(\\.{1,2}/.*)\\.js$": "$1"
-  },
-  "transform": {
-    "^.+\\.(t|j)s$": [
-      "ts-jest",
-      {
-        "tsconfig": {
-          "allowJs": true,
-          "module": "commonjs"
-        }
-      }
-    ]
-  },
-  "transformIgnorePatterns": [
-    "node_modules/(?!(@nestjs/config|@nestjs/jwt|@nestjs/passport|es-toolkit)/)"
-  ]
+  "preset": "../../jest.base.json",
+  "rootDir": "integration",
+  "testRegex": ".*\\.redis-spec\\.ts$"
 }

@@ -34,6 +34,7 @@ describe("LogoutUseCase", () => {
       rotateRefreshSession: jest.fn(),
       revokeRefreshSessionFamily: jest.fn().mockResolvedValue(undefined),
       revokeAllUserSessions: jest.fn(),
+      getUserRevocationTimestamp: jest.fn().mockResolvedValue(null),
       isUserRevoked: jest.fn(),
     };
     logger = {

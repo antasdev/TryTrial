@@ -5,10 +5,8 @@ import type { IAppLogger } from "../interfaces/app-logger.interface";
 import type { IAuthSessionStore } from "../interfaces/auth-session-store.interface";
 import type { IPasswordHasher } from "../interfaces/password-hasher.interface";
 import type { ITokenService } from "../interfaces/token-service.interface";
-import {
-  assertAccountCanLogin,
-  issueLoginSession,
-} from "../services/auth-session-issuer";
+import { assertAccountCanLogin } from "../../domain/policies/account-lifecycle.policy";
+import { issueLoginSession } from "../services/auth-session-issuer";
 
 const DUMMY_ARGON2ID_HASH =
   "$argon2id$v=19$m=65536,t=3,p=4$xKKKLLVKnn/AeAQFZW26Ng$tNuQDnygKvkOotW2AkWW2/UjAmn76D16VnlT5lBb48M";
@@ -35,10 +33,8 @@ export class LoginUseCase {
       throw new InvalidCredentialsException();
     }
 
-    const expectedRevokedBeforeMs = this.authSessionStore
-      .getUserRevocationTimestamp
-      ? await this.authSessionStore.getUserRevocationTimestamp(user.userId)
-      : null;
+    const expectedRevokedBeforeMs =
+      await this.authSessionStore.getUserRevocationTimestamp(user.userId);
 
     const passwordValid = await this.passwordHasher.verify(
       user.passwordHash,

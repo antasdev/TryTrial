@@ -13,7 +13,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
-import { SplashScreen } from './components/splash/SplashScreen';
+import { SplashScreen } from './components/organisms/splash/SplashScreen';
 import { maskEmail } from './schemas/auth.schemas';
 import { ApiServiceError, apiClient, normalizeApiError } from './services/api';
 import { authService } from './services/auth.service';
@@ -88,7 +88,6 @@ describe('TryTrial Splash, Registration & Email Verification', () => {
       screen.getByLabelText(/email address/i),
       'rahul.sharma@gmail.com',
     );
-    await user.type(screen.getByLabelText(/date of birth/i), '2004-05-18');
     await user.type(passwordInput, 'Athletic_Pro2026#');
     await user.type(confirmInput, 'Mismatch_2026#');
     await user.click(
@@ -156,7 +155,6 @@ describe('TryTrial Splash, Registration & Email Verification', () => {
       screen.getByLabelText(/email address/i),
       'rahul.sharma@gmail.com',
     );
-    await user.type(screen.getByLabelText(/date of birth/i), '2004-05-18');
     await user.type(screen.getByLabelText(/^password$/i), 'Athletic_Pro2026#');
     await user.type(
       screen.getByLabelText(/^confirm password$/i),

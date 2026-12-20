@@ -53,6 +53,7 @@ describe("AuthenticateAccessTokenUseCase", () => {
       rotateRefreshSession: jest.fn(),
       revokeRefreshSessionFamily: jest.fn(),
       revokeAllUserSessions: jest.fn(),
+      getUserRevocationTimestamp: jest.fn().mockResolvedValue(null),
       isUserRevoked: jest.fn().mockResolvedValue(false),
     };
     userRepository = {

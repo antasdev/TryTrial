@@ -1,0 +1,6 @@
+{
+  "preset": "../../jest.base.json",
+  "rootDir": "integration",
+  "testRegex": ".*\\.int-spec\\.ts$",
+  "testPathIgnorePatterns": ["/node_modules/", "prisma-user\\.repository\\.int-spec\\.ts$"]
+}

@@ -94,26 +94,29 @@ describe("RedisVerificationStore", () => {
     expect(tokenPayload.userId).toBe("user-123");
   });
 
-  it("clears resend cooldown while preserving existing TTL via KEEPTTL", async () => {
-    mockClient.get.mockResolvedValue(
-      JSON.stringify({
-        otp_hash: "hmac-otp-hash",
-        attempts: 0,
-        max_attempts: 5,
-        cooldown_until: 123456789,
-        expires_at: 999999999,
-        consumed: false,
-      }),
-    );
+  it("clears resend cooldown atomically via Lua script preserving fields and TTL, and handles missing or corrupted records safely", async () => {
+    mockClient.eval
+      .mockResolvedValueOnce("OK")
+      .mockResolvedValueOnce("MISSING")
+      .mockResolvedValueOnce("CORRUPTED");
 
-    await store.clearResendCooldown("user-123");
+    await expect(store.clearResendCooldown("user-123")).resolves.toBeUndefined();
+    await expect(store.clearResendCooldown("missing-user")).resolves.toBeUndefined();
+    await expect(store.clearResendCooldown("corrupt-user")).resolves.toBeUndefined();
 
-    expect(mockClient.get).toHaveBeenCalledWith("otp:email_verify:user-123");
-    expect(mockClient.set).toHaveBeenCalledWith(
+    expect(mockClient.get).not.toHaveBeenCalled();
+    expect(mockClient.set).not.toHaveBeenCalled();
+    expect(mockClient.eval).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("record.cooldown_until = 0"),
+      1,
       "otp:email_verify:user-123",
-      expect.stringContaining('"cooldown_until":0'),
-      "KEEPTTL",
     );
+    const luaScript = String(mockClient.eval.mock.calls[0]?.[0] ?? "");
+    expect(luaScript).toContain("pcall(cjson.decode, raw)");
+    expect(luaScript).toContain('redis.call("PTTL", KEYS[1])');
+    expect(luaScript).toContain('"KEEPTTL"');
+    expect(luaScript).toContain('redis.call("DEL", KEYS[1])');
   });
 
   it("propagates Redis transaction and command failures", async () => {
@@ -144,17 +147,7 @@ describe("RedisVerificationStore", () => {
       }),
     ).rejects.toThrow("Redis transaction returned null result.");
 
-    mockClient.get.mockResolvedValueOnce(
-      JSON.stringify({
-        otp_hash: "hmac-otp-hash",
-        attempts: 0,
-        max_attempts: 5,
-        cooldown_until: 123456789,
-        expires_at: 999999999,
-        consumed: false,
-      }),
-    );
-    mockClient.set.mockRejectedValueOnce(new Error("Redis write timeout"));
+    mockClient.eval.mockRejectedValueOnce(new Error("Redis write timeout"));
     await expect(store.clearResendCooldown("user-123")).rejects.toThrow(
       "Redis write timeout",
     );
@@ -209,6 +202,15 @@ describe("RedisVerificationStore", () => {
         lockTtlMs: 10_000,
       }),
     ).rejects.toThrow("Unexpected Redis OTP verification script result.");
+
+    // Verify all Lua scripts calling cjson.decode wrap it in pcall
+    const executedScripts = mockClient.eval.mock.calls.map((c) => String(c[0]));
+    expect(executedScripts.length).toBeGreaterThanOrEqual(4);
+    for (const script of executedScripts) {
+      if (script.includes("cjson.decode")) {
+        expect(script).toContain("pcall(cjson.decode, raw)");
+      }
+    }
   });
 
   it("executes atomic Lua resend OTP issuance preserving hourly quota TTL and issuance-specific rollback", async () => {
@@ -364,6 +366,33 @@ describe("RedisVerificationStore", () => {
       1,
       "auth:verify_status:sha256-token-hash",
     );
+  });
+
+  it("handles malformed-record outcomes safely across Lua script branches", async () => {
+    mockClient.eval
+      .mockResolvedValueOnce("MISSING")
+      .mockResolvedValueOnce("CORRUPTED")
+      .mockResolvedValueOnce("NO_RECORD");
+
+    await expect(
+      store.verifyAndReserveOtp({
+        userId: "user-corrupt",
+        submittedOtpHash: "hmac-hash",
+        lockToken: "lock-1",
+        lockTtlMs: 10_000,
+      }),
+    ).resolves.toBe("MISSING");
+    await expect(
+      store.consumeVerifiedOtp("user-corrupt", "lock-1"),
+    ).resolves.toBeUndefined();
+    await expect(
+      store.rollbackResendOtp("user-corrupt", "hmac-hash", "iss-1"),
+    ).resolves.toBe("NO_RECORD");
+
+    for (const call of mockClient.eval.mock.calls) {
+      const script = String(call[0]);
+      expect(script).toContain("pcall(cjson.decode, raw)");
+    }
   });
 
   it("clears pending OTP verification keys for a user", async () => {

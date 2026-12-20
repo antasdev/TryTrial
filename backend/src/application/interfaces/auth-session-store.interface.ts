@@ -32,12 +32,12 @@ export interface RevokeAllUserSessionsInput {
 export interface IAuthSessionStore {
   storeRefreshSession(
     input: StoreRefreshSessionInput,
-  ): Promise<StoreRefreshSessionOutcome | void>;
+  ): Promise<StoreRefreshSessionOutcome>;
   rotateRefreshSession(
     input: RotateRefreshSessionInput,
   ): Promise<RotateRefreshSessionStatus>;
   revokeRefreshSessionFamily(userId: string, familyId: string): Promise<void>;
   revokeAllUserSessions(input: RevokeAllUserSessionsInput): Promise<void>;
-  getUserRevocationTimestamp?(userId: string): Promise<number | null>;
+  getUserRevocationTimestamp(userId: string): Promise<number | null>;
   isUserRevoked(userId: string, tokenIssuedAtMs?: number): Promise<boolean>;
 }

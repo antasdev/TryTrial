@@ -10,14 +10,12 @@ import {
 import { UserEntity } from "../../domain/entities/user.entity";
 import { AuthProvider } from "../../domain/enums/auth-provider.enum";
 import {
-  AccountErasurePendingException,
-  AccountInactiveException,
-  AccountSuspendedException,
   EmailAlreadyRegisteredException,
   GoogleAuthFailedException,
   GoogleIdentityAlreadyLinkedException,
   UsernameTakenException,
 } from "../../domain/exceptions/domain.exception";
+import { assertAccountNotSuspendedOrInactive } from "../../domain/policies/account-lifecycle.policy";
 import { IBaseRepository } from "../../domain/repositories/base.repository.interface";
 import {
   CreateGoogleUserInput,
@@ -461,7 +459,12 @@ export class PrismaUserRepository
           throw new GoogleAuthFailedException();
         }
 
-        this.assertEligibleForExternalLink(existingUser);
+        assertAccountNotSuspendedOrInactive({
+          status: UserPrismaMapper.toAccountStatus(existingUser.status),
+          erasureRequestedAt: existingUser.erasureRequestedAt,
+          erasureScheduledAt: existingUser.erasureScheduledAt,
+          erasureCompletedAt: existingUser.erasureCompletedAt,
+        });
 
         const existingLink = existingUser.externalAuthIdentities?.[0];
         if (existingLink) {
@@ -597,33 +600,6 @@ export class PrismaUserRepository
       createdNewUser: false,
       promotedFromPending: linkResult.promotedFromPending,
     };
-  }
-
-  private assertEligibleForExternalLink(user: {
-    status: PrismaAccountStatus;
-    erasureRequestedAt: Date | null;
-    erasureScheduledAt: Date | null;
-    erasureCompletedAt: Date | null;
-  }): void {
-    if (user.status === PrismaAccountStatus.BLOCKED) {
-      throw new AccountSuspendedException();
-    }
-
-    if (user.status === PrismaAccountStatus.INACTIVE) {
-      if (
-        user.erasureRequestedAt &&
-        !user.erasureCompletedAt &&
-        user.erasureScheduledAt &&
-        user.erasureScheduledAt.getTime() > Date.now()
-      ) {
-        throw new AccountErasurePendingException(
-          user.erasureRequestedAt,
-          user.erasureScheduledAt,
-        );
-      }
-
-      throw new AccountInactiveException();
-    }
   }
 
   private buildGoogleAuthUserSelect(provider: PrismaAuthProvider) {

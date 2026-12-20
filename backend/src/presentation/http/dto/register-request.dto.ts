@@ -23,17 +23,25 @@ export const RegisterRequestSchema = z.object({
     .string({ error: "Username is required." })
     .trim()
     .toLowerCase()
+    .min(1, "Username is required.")
     .min(3, "Username must be at least 3 characters long.")
     .max(50, "Username must not exceed 50 characters.")
     .regex(
-      /^[a-zA-Z0-9_]+$/,
+      /^[a-z0-9_]+$/,
       "Username may contain only letters, numbers, and underscores.",
-    ),
+    )
+    .regex(/[a-z]/, "Username must contain at least one letter."),
   displayName: z
     .string({ error: "Display name is required." })
     .trim()
+    .min(1, "Display name is required.")
     .min(2, "Display name must be at least 2 characters long.")
-    .max(100, "Display name must not exceed 100 characters."),
+    .max(100, "Display name must not exceed 100 characters.")
+    .regex(/\p{L}/u, "Display name must contain at least one letter.")
+    .regex(
+      /^[\p{L}\p{M}\s.'’-]+$/u,
+      "Display name may contain only letters, spaces, hyphens, apostrophes, and periods.",
+    ),
 });
 
 export class RegisterRequestDto extends createZodDto(RegisterRequestSchema) {}

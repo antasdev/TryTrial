@@ -5,6 +5,8 @@ import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { AppController } from "./app.controller";
 import { AppService } from "./app.service";
 import { AuthModule } from "./modules/auth/auth.module";
+import { NotificationsModule } from "./modules/notifications/notifications.module";
+import { QueuesModule } from "./modules/queues/queues.module";
 
 const runtimeEnv = process.env.NODE_ENV ?? "development";
 
@@ -21,6 +23,8 @@ const runtimeEnv = process.env.NODE_ENV ?? "development";
         limit: 20,
       },
     ]),
+    QueuesModule.forRoot(),
+    NotificationsModule,
     AuthModule,
   ],
   controllers: [AppController],

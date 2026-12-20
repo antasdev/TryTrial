@@ -59,6 +59,7 @@ describe("VerificationStatusUseCase", () => {
         resendCooldownUntilMs: Date.now() + 60_000,
       }),
       consumeVerificationStatusToken: jest.fn().mockResolvedValue(true),
+      clearPendingVerification: jest.fn(),
     };
 
     logger = {

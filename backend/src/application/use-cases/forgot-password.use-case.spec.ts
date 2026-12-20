@@ -57,6 +57,7 @@ describe("ForgotPasswordUseCase", () => {
       issueResetToken: jest.fn().mockResolvedValue(undefined),
       rollbackIssuedToken: jest.fn().mockResolvedValue(undefined),
       reserveResetToken: jest.fn(),
+      confirmResetTokenReservation: jest.fn(),
       releaseResetTokenReservation: jest.fn(),
       consumeResetToken: jest.fn(),
     };

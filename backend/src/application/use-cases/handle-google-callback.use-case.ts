@@ -1,16 +1,15 @@
-import { timingSafeEqual } from "node:crypto";
-import { AccountStatus } from "../../domain/enums/account-status.enum";
 import { AuthProvider } from "../../domain/enums/auth-provider.enum";
 import {
-  AccountErasurePendingException,
-  AccountInactiveException,
-  AccountSuspendedException,
   GoogleAuthFailedException,
   GoogleEmailNotVerifiedException,
   GoogleIdTokenInvalidException,
   GoogleIdentityAlreadyLinkedException,
   GoogleStateInvalidException,
 } from "../../domain/exceptions/domain.exception";
+import {
+  assertAccountCanLogin,
+  assertAccountNotSuspendedOrInactive,
+} from "../../domain/policies/account-lifecycle.policy";
 import type {
   GoogleAuthUserRecord,
   IGoogleAuthRepository,
@@ -21,35 +20,19 @@ import type {
 } from "../dto/google-auth.dto";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
 import type { IAuthSessionStore } from "../interfaces/auth-session-store.interface";
+import type { ICryptoService } from "../interfaces/crypto-service.interface";
 import type { IGoogleOAuthClient } from "../interfaces/google-oauth-client.interface";
 import type { IOAuthStateStore } from "../interfaces/oauth-state-store.interface";
 import type { IOtpService } from "../interfaces/otp-service.interface";
 import type { ITokenService } from "../interfaces/token-service.interface";
 import type { IVerificationStore } from "../interfaces/verification-store.interface";
-import {
-  assertAccountCanLogin,
-  issueLoginSession,
-} from "../services/auth-session-issuer";
+import { issueLoginSession } from "../services/auth-session-issuer";
 import {
   buildGoogleUsernameCandidates,
   resolveGoogleDisplayName,
 } from "../services/username-generator";
 
-function safeHashEqual(left: string, right: string): boolean {
-  const leftBuf = Buffer.from(left, "utf8");
-  const rightBuf = Buffer.from(right, "utf8");
-  if (leftBuf.length !== rightBuf.length) {
-    return false;
-  }
-  return timingSafeEqual(leftBuf, rightBuf);
-}
 
-/**
- * Completes Google OAuth callback authentication under Option A (automatic linking
- * when Google's verified email matches an existing TryTrial account), enforcing
- * PKCE, single-use state/cookie binding, OIDC nonce, account lifecycle checks,
- * and safe promotion of pending accounts.
- */
 export class HandleGoogleCallbackUseCase {
   constructor(
     private readonly googleOAuthClient: IGoogleOAuthClient,
@@ -59,7 +42,8 @@ export class HandleGoogleCallbackUseCase {
     private readonly tokenService: ITokenService,
     private readonly authSessionStore: IAuthSessionStore,
     private readonly logger: IAppLogger,
-    private readonly verificationStore?: IVerificationStore,
+    private readonly verificationStore: IVerificationStore,
+    private readonly cryptoService: ICryptoService,
   ) {}
 
   async execute(
@@ -95,7 +79,12 @@ export class HandleGoogleCallbackUseCase {
     }
 
     const cookieBindingHash = this.otpService.hashToken(stateCookieValue);
-    if (!safeHashEqual(cookieBindingHash, consumedState.cookieBindingHash)) {
+    if (
+      !this.cryptoService.constantTimeEquals(
+        cookieBindingHash,
+        consumedState.cookieBindingHash,
+      )
+    ) {
       throw new GoogleStateInvalidException();
     }
 
@@ -109,7 +98,12 @@ export class HandleGoogleCallbackUseCase {
     }
 
     const actualNonceHash = this.otpService.hashToken(identity.nonce.trim());
-    if (!safeHashEqual(actualNonceHash, consumedState.nonceHash)) {
+    if (
+      !this.cryptoService.constantTimeEquals(
+        actualNonceHash,
+        consumedState.nonceHash,
+      )
+    ) {
       throw new GoogleIdTokenInvalidException();
     }
 
@@ -178,7 +172,7 @@ export class HandleGoogleCallbackUseCase {
       );
 
     if (existingByEmail) {
-      this.assertNotSuspendedOrInactive(existingByEmail);
+      assertAccountNotSuspendedOrInactive(existingByEmail);
 
       if (
         existingByEmail.linkedProviderUserId !== null &&
@@ -225,33 +219,7 @@ export class HandleGoogleCallbackUseCase {
     return { user: created.user, isNewUser: created.createdNewUser };
   }
 
-  private assertNotSuspendedOrInactive(user: GoogleAuthUserRecord): void {
-    if (user.status === AccountStatus.BLOCKED) {
-      throw new AccountSuspendedException();
-    }
-
-    if (user.status === AccountStatus.INACTIVE) {
-      if (
-        user.erasureRequestedAt &&
-        !user.erasureCompletedAt &&
-        user.erasureScheduledAt &&
-        user.erasureScheduledAt.getTime() > Date.now()
-      ) {
-        throw new AccountErasurePendingException(
-          user.erasureRequestedAt,
-          user.erasureScheduledAt,
-        );
-      }
-
-      throw new AccountInactiveException();
-    }
-  }
-
   private async clearPendingVerificationSafely(userId: string): Promise<void> {
-    if (!this.verificationStore?.clearPendingVerification) {
-      return;
-    }
-
     try {
       await this.verificationStore.clearPendingVerification(userId);
     } catch (error) {

@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import type {
   InitiateGoogleAuthCommand,
   InitiateGoogleAuthResult,
 } from "../dto/google-auth.dto";
+import type { ICryptoService } from "../interfaces/crypto-service.interface";
 import type { IGoogleOAuthClient } from "../interfaces/google-oauth-client.interface";
 import type { IOAuthStateStore } from "../interfaces/oauth-state-store.interface";
 import type { IOtpService } from "../interfaces/otp-service.interface";
@@ -42,6 +42,7 @@ export class InitiateGoogleAuthUseCase {
     private readonly googleOAuthClient: IGoogleOAuthClient,
     private readonly oauthStateStore: IOAuthStateStore,
     private readonly otpService: IOtpService,
+    private readonly cryptoService: ICryptoService,
   ) {}
 
   async execute(
@@ -55,9 +56,8 @@ export class InitiateGoogleAuthUseCase {
     const stateHash = this.otpService.hashToken(state);
     const nonceHash = this.otpService.hashToken(nonce);
     const cookieBindingHash = this.otpService.hashToken(cookieBindingToken);
-    const codeChallenge = createHash("sha256")
-      .update(codeVerifier)
-      .digest("base64url");
+    const codeChallenge =
+      this.cryptoService.createPkceCodeChallenge(codeVerifier);
 
     const redirectPath = sanitizeRelativeRedirectPath(command.redirectPath);
 

@@ -1,24 +1,19 @@
-import { AccountStatus } from "../../domain/enums/account-status.enum";
-import {
-  AccessTokenUnauthorizedException,
-  AccountInactiveException,
-  AccountNotVerifiedException,
-  AccountSuspendedException,
-} from "../../domain/exceptions/domain.exception";
+import { AccessTokenUnauthorizedException } from "../../domain/exceptions/domain.exception";
+import { assertAccountCanLogin } from "../../domain/policies/account-lifecycle.policy";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import type {
   AuthenticateAccessTokenCommand,
   AuthenticatedUser,
 } from "../dto/authenticated-user.dto";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
+import type { IAuthenticateAccessTokenUseCase } from "../interfaces/authenticate-access-token-use-case.interface";
 import type { IAuthSessionStore } from "../interfaces/auth-session-store.interface";
 import type { ITokenService } from "../interfaces/token-service.interface";
 
-/**
- * Validates access JWT claims, checks Redis immediate revocation state, and
- * resolves authoritative account status and role from PostgreSQL.
- */
-export class AuthenticateAccessTokenUseCase {
+
+export class AuthenticateAccessTokenUseCase
+  implements IAuthenticateAccessTokenUseCase
+{
   constructor(
     private readonly tokenService: ITokenService,
     private readonly authSessionStore: IAuthSessionStore,
@@ -85,20 +80,7 @@ export class AuthenticateAccessTokenUseCase {
       throw new AccessTokenUnauthorizedException();
     }
 
-    if (user.status === AccountStatus.BLOCKED) {
-      throw new AccountSuspendedException();
-    }
-
-    if (user.status === AccountStatus.INACTIVE) {
-      throw new AccountInactiveException();
-    }
-
-    if (
-      user.status === AccountStatus.PENDING_VERIFICATION ||
-      user.emailVerifiedAt === null
-    ) {
-      throw new AccountNotVerifiedException();
-    }
+    assertAccountCanLogin(user);
 
     return {
       userId: user.userId,

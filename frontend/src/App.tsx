@@ -7,8 +7,9 @@ import {
   useLocation,
 } from 'react-router-dom';
 import './App.css';
-import { Loader } from './components/common/Loader';
-import { SplashScreen } from './components/splash/SplashScreen';
+import { Loader } from './components/atoms/Loader';
+import { SplashScreen } from './components/organisms/splash/SplashScreen';
+import { CenteredStatusTemplate } from './components/templates/CenteredStatusTemplate';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { GoogleAuthCallbackPage } from './pages/GoogleAuthCallbackPage';
 import { LoginPage } from './pages/LoginPage';
@@ -20,13 +21,13 @@ import { useAuthStore } from './store/auth.store';
 
 function SessionRestoreScreen() {
   return (
-    <main className="flex min-h-screen w-full items-center justify-center bg-bg-primary px-4">
+    <CenteredStatusTemplate>
       <Loader
         size="lg"
         label="Restoring your TryTrial session..."
         className="text-sm [&_svg]:text-accent-bright"
       />
-    </main>
+    </CenteredStatusTemplate>
   );
 }
 

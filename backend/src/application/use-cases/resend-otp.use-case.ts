@@ -1,11 +1,8 @@
-import { AccountStatus } from "../../domain/enums/account-status.enum";
 import {
-  AccountAlreadyVerifiedException,
-  AccountInactiveException,
-  AccountSuspendedException,
   OtpDeliveryUnavailableException,
   OtpResendCooldownException,
 } from "../../domain/exceptions/domain.exception";
+import { assertAccountPendingVerification } from "../../domain/policies/account-lifecycle.policy";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import type { ResendOtpCommand, ResendOtpResult } from "../dto/resend-otp.dto";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
@@ -44,7 +41,7 @@ export class ResendOtpUseCase {
       };
     }
 
-    this.assertPendingStatus(user.status);
+    assertAccountPendingVerification(user);
 
     const otp = this.otpService.generateOtp();
     const otpHash = this.otpService.hashOtp(otp);
@@ -77,7 +74,7 @@ export class ResendOtpUseCase {
         const latestUser =
           await this.userRepository.findForVerificationByEmail(email);
         if (latestUser) {
-          this.assertPendingStatus(latestUser.status);
+          assertAccountPendingVerification(latestUser);
         }
         throw new OtpResendCooldownException(
           "Email verification is currently in progress. Please try again shortly.",
@@ -127,18 +124,5 @@ export class ResendOtpUseCase {
       otpExpiresInSeconds: OTP_TTL_SECONDS,
       resendCooldownSeconds: RESEND_COOLDOWN_SECONDS,
     };
-  }
-
-  private assertPendingStatus(status: AccountStatus): void {
-    switch (status) {
-      case AccountStatus.ACTIVE:
-        throw new AccountAlreadyVerifiedException();
-      case AccountStatus.BLOCKED:
-        throw new AccountSuspendedException();
-      case AccountStatus.INACTIVE:
-        throw new AccountInactiveException();
-      case AccountStatus.PENDING_VERIFICATION:
-        return;
-    }
   }
 }

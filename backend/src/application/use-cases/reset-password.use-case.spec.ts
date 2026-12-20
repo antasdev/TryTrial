@@ -18,7 +18,7 @@ describe("ResetPasswordUseCase", () => {
   let userRepository: jest.Mocked<IUserRepository>;
   let otpService: jest.Mocked<IOtpService>;
   let passwordHasher: jest.Mocked<IPasswordHasher>;
-  let passwordResetStore: jest.Mocked<Required<IPasswordResetStore>>;
+  let passwordResetStore: jest.Mocked<IPasswordResetStore>;
   let authSessionStore: jest.Mocked<IAuthSessionStore>;
   let tokenService: jest.Mocked<ITokenService>;
   let logger: jest.Mocked<IAppLogger>;
@@ -82,6 +82,7 @@ describe("ResetPasswordUseCase", () => {
       rotateRefreshSession: jest.fn(),
       revokeRefreshSessionFamily: jest.fn(),
       revokeAllUserSessions: jest.fn().mockResolvedValue(undefined),
+      getUserRevocationTimestamp: jest.fn().mockResolvedValue(null),
       isUserRevoked: jest.fn(),
     };
 

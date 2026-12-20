@@ -45,10 +45,7 @@ export interface CurrentUserResponseDto {
   activeClubMembership: null;
 }
 
-/**
- * Translates domain UserEntity and UserProfileEntity objects into explicit,
- * sanitized HTTP response DTOs with ISO-serialized dates and no private fields.
- */
+
 export class UserResponseMapper {
   static toResponse(entity: UserEntity): UserResponseDto {
     return {

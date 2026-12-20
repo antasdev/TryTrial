@@ -24,10 +24,10 @@ const ERROR_LOG_THROTTLE_MS = 10_000;
  */
 @Injectable()
 export class RedisClientService implements OnModuleInit, OnModuleDestroy {
-  private readonly client: Redis | null;
-  private isShuttingDown = false;
-  private lastLoggedErrorSignature: string | null = null;
-  private lastLoggedErrorAt = 0;
+  readonly #client: Redis | null;
+  #isShuttingDown = false;
+  #lastLoggedErrorSignature: string | null = null;
+  #lastLoggedErrorAt = 0;
 
   constructor(
     private readonly configService: ConfigService,
@@ -36,11 +36,11 @@ export class RedisClientService implements OnModuleInit, OnModuleDestroy {
     const redisUrl = this.configService.get<string>("REDIS_URL")?.trim();
 
     if (!redisUrl) {
-      this.client = null;
+      this.#client = null;
       return;
     }
 
-    this.client = new Redis(redisUrl, {
+    this.#client = new Redis(redisUrl, {
       lazyConnect: true,
       connectTimeout: REDIS_CONNECT_TIMEOUT_MS,
       commandTimeout: REDIS_COMMAND_TIMEOUT_MS,
@@ -48,46 +48,46 @@ export class RedisClientService implements OnModuleInit, OnModuleDestroy {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
       retryStrategy: (times: number): number | null => {
-        if (this.isShuttingDown) {
+        if (this.#isShuttingDown) {
           return null;
         }
         return Math.min(times * 250, REDIS_MAX_RECONNECT_DELAY_MS);
       },
     });
 
-    this.client.on("error", (error: unknown) => {
-      this.handleRedisError(error);
+    this.#client.on("error", (error: unknown) => {
+      this.#handleRedisError(error);
     });
 
-    this.client.on("ready", () => {
-      this.lastLoggedErrorSignature = null;
-      this.lastLoggedErrorAt = 0;
+    this.#client.on("ready", () => {
+      this.#lastLoggedErrorSignature = null;
+      this.#lastLoggedErrorAt = 0;
     });
   }
 
   onModuleInit(): void {
     const nodeEnv = this.configService.get<string>("NODE_ENV");
-    if (nodeEnv !== "test" && !this.client) {
+    if (nodeEnv !== "test" && !this.#client) {
       throw new Error("REDIS_URL environment variable is required.");
     }
   }
 
   async onModuleDestroy(): Promise<void> {
-    this.isShuttingDown = true;
+    this.#isShuttingDown = true;
 
-    if (!this.client) {
+    if (!this.#client) {
       return;
     }
 
-    if (this.client.status === "wait" || this.client.status === "end") {
-      this.client.disconnect();
+    if (this.#client.status === "wait" || this.#client.status === "end") {
+      this.#client.disconnect();
       return;
     }
 
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        this.client.quit(),
+        this.#client.quit(),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
             reject(new Error("Redis quit timed out."));
@@ -95,8 +95,8 @@ export class RedisClientService implements OnModuleInit, OnModuleDestroy {
         }),
       ]);
     } catch (error) {
-      this.handleRedisError(error);
-      this.client.disconnect();
+      this.#handleRedisError(error);
+      this.#client.disconnect();
     } finally {
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
@@ -105,33 +105,33 @@ export class RedisClientService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getReadyClient(): Promise<Redis> {
-    if (!this.client) {
+    if (!this.#client) {
       throw new Error("REDIS_URL environment variable is required.");
     }
 
-    if (this.client.status === "ready") {
-      return this.client;
+    if (this.#client.status === "ready") {
+      return this.#client;
     }
 
-    if (this.client.status === "wait" || this.client.status === "end") {
-      await this.client.connect();
-      return this.client;
+    if (this.#client.status === "wait" || this.#client.status === "end") {
+      await this.#client.connect();
+      return this.#client;
     }
 
     if (
-      this.client.status === "connecting" ||
-      this.client.status === "connect" ||
-      this.client.status === "reconnecting"
+      this.#client.status === "connecting" ||
+      this.#client.status === "connect" ||
+      this.#client.status === "reconnecting"
     ) {
-      await this.waitForReadyOrError(this.client);
-      return this.client;
+      await this.#waitForReadyOrError(this.#client);
+      return this.#client;
     }
 
-    await this.client.connect();
-    return this.client;
+    await this.#client.connect();
+    return this.#client;
   }
 
-  private waitForReadyOrError(client: Redis): Promise<void> {
+  #waitForReadyOrError(client: Redis): Promise<void> {
     return new Promise((resolve, reject) => {
       const cleanup = (): void => {
         clearTimeout(timeoutId);
@@ -166,7 +166,7 @@ export class RedisClientService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private handleRedisError(error: unknown): void {
+  #handleRedisError(error: unknown): void {
     const errorName = error instanceof Error ? error.name : "UnknownError";
     const rawMessage =
       error instanceof Error ? error.message : "Unexpected Redis client error";
@@ -178,14 +178,14 @@ export class RedisClientService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
 
     if (
-      this.lastLoggedErrorSignature === signature &&
-      now - this.lastLoggedErrorAt < ERROR_LOG_THROTTLE_MS
+      this.#lastLoggedErrorSignature === signature &&
+      now - this.#lastLoggedErrorAt < ERROR_LOG_THROTTLE_MS
     ) {
       return;
     }
 
-    this.lastLoggedErrorSignature = signature;
-    this.lastLoggedErrorAt = now;
+    this.#lastLoggedErrorSignature = signature;
+    this.#lastLoggedErrorAt = now;
 
     this.logger.error("Redis client error occurred", {
       errorName,

@@ -66,6 +66,7 @@ describe("RefreshTokenUseCase", () => {
       rotateRefreshSession: jest.fn().mockResolvedValue("ROTATED"),
       revokeRefreshSessionFamily: jest.fn().mockResolvedValue(undefined),
       revokeAllUserSessions: jest.fn().mockResolvedValue(undefined),
+      getUserRevocationTimestamp: jest.fn().mockResolvedValue(null),
       isUserRevoked: jest.fn().mockResolvedValue(false),
     };
     logger = {

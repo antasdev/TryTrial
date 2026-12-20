@@ -67,6 +67,7 @@ describe("VerifyEmailUseCase", () => {
       rollbackResendOtp: jest.fn(),
       getVerificationStatusToken: jest.fn(),
       consumeVerificationStatusToken: jest.fn(),
+      clearPendingVerification: jest.fn(),
     };
 
     logger = {

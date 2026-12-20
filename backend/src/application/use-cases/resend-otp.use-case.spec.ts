@@ -62,6 +62,7 @@ describe("ResendOtpUseCase", () => {
       rollbackResendOtp: jest.fn().mockResolvedValue("ROLLED_BACK"),
       getVerificationStatusToken: jest.fn(),
       consumeVerificationStatusToken: jest.fn(),
+      clearPendingVerification: jest.fn(),
     };
 
     emailSender = {

@@ -1,10 +1,11 @@
-import { AuthLayout } from '../components/auth/AuthLayout';
-import { ResetPasswordForm } from '../components/auth/ResetPasswordForm';
+import { ResetPasswordForm } from '../components/organisms/auth/ResetPasswordForm';
+import { BrandingSection } from '../components/organisms/branding/BrandingSection';
+import { AuthenticationTemplate } from '../components/templates/AuthenticationTemplate';
 
 export function ResetPasswordPage() {
   return (
-    <AuthLayout>
+    <AuthenticationTemplate branding={<BrandingSection />}>
       <ResetPasswordForm />
-    </AuthLayout>
+    </AuthenticationTemplate>
   );
 }

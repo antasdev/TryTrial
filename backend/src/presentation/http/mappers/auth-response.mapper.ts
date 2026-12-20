@@ -25,10 +25,7 @@ export interface RefreshResponseDto {
   expiresInSeconds: number;
 }
 
-/**
- * Enforces the HTTP response boundary for login results by selecting only
- * documented public fields and excluding cookie-bound refresh/CSRF tokens.
- */
+
 export class AuthResponseMapper {
   static toLoginResponse(result: LoginExecutionResult): LoginResponseDto {
     const { accessToken, expiresInSeconds, user } = result.response;

@@ -29,17 +29,25 @@ export const registerFormSchema = z
       .string()
       .trim()
       .toLowerCase()
+      .min(1, 'Username is required.')
       .min(3, 'Username must be at least 3 characters long.')
       .max(50, 'Username must not exceed 50 characters.')
       .regex(
-        /^[a-zA-Z0-9_]+$/,
+        /^[a-z0-9_]+$/,
         'Username may contain only letters, numbers, and underscores.',
-      ),
+      )
+      .regex(/[a-z]/, 'Username must contain at least one letter.'),
     displayName: z
       .string()
       .trim()
+      .min(1, 'Display name is required.')
       .min(2, 'Display name must be at least 2 characters long.')
-      .max(100, 'Display name must not exceed 100 characters.'),
+      .max(100, 'Display name must not exceed 100 characters.')
+      .regex(/\p{L}/u, 'Display name must contain at least one letter.')
+      .regex(
+        /^[\p{L}\p{M}\s.'’-]+$/u,
+        'Display name may contain only letters, spaces, hyphens, apostrophes, and periods.',
+      ),
     email: z
       .string()
       .trim()
@@ -47,24 +55,6 @@ export const registerFormSchema = z
       .min(1, 'Please enter a valid email address before we continue.')
       .email('Please enter a valid email address before we continue.')
       .max(255, 'Email must not exceed 255 characters.'),
-    phoneNumber: z
-      .string()
-      .trim()
-      .refine(
-        (value) => value === '' || /^[0-9+\-\s()]{7,18}$/.test(value),
-        'Enter a valid phone number or leave it blank.',
-      ),
-    dateOfBirth: z
-      .string()
-      .min(1, 'Date of birth is required for trial eligibility.')
-      .refine((value) => {
-        const parsed = new Date(`${value}T00:00:00`);
-        if (Number.isNaN(parsed.getTime())) return false;
-        const now = new Date();
-        if (parsed > now) return false;
-        const age = getAgeFromDate(parsed, now);
-        return age >= 12 && age <= 50;
-      }, 'Player age must be between 12 and 50 years old.'),
     password: strongPasswordSchema,
     confirmPassword: z
       .string()
@@ -176,30 +166,6 @@ export function evaluatePasswordStrength(
     label: labels[score],
     checks,
   };
-}
-
-export function getAgeFromDate(dob: Date, reference = new Date()): number {
-  let age = reference.getFullYear() - dob.getFullYear();
-  const monthDiff = reference.getMonth() - dob.getMonth();
-  if (
-    monthDiff < 0 ||
-    (monthDiff === 0 && reference.getDate() < dob.getDate())
-  ) {
-    age -= 1;
-  }
-  return age;
-}
-
-export function getTrialEligibilityText(dateOfBirth: string): string | null {
-  if (!dateOfBirth) return null;
-  const parsed = new Date(`${dateOfBirth}T00:00:00`);
-  if (Number.isNaN(parsed.getTime()) || parsed > new Date()) return null;
-
-  const age = getAgeFromDate(parsed);
-  if (age < 12 || age > 50) return null;
-  if (age <= 17) return 'ELIGIBLE FOR U-17 YOUTH ACADEMY TRIALS';
-  if (age <= 21) return 'ELIGIBLE FOR U-21 & SENIOR LEAGUE TRIALS';
-  return 'ELIGIBLE FOR SENIOR SL & L-LEAGUE TRIALS';
 }
 
 export function maskEmail(email: string): string {

@@ -2,7 +2,10 @@ import { useCallback, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { LoginFormValues } from '../schemas/auth.schemas';
 import { ApiServiceError } from '../services/api';
-import { authService } from '../services/auth.service';
+import {
+  authService,
+  mapGoogleOAuthErrorMessage,
+} from '../services/auth.service';
 import { useAuthStore } from '../store/auth.store';
 import type { ApiValidationIssue } from '../types/auth.types';
 
@@ -187,6 +190,10 @@ export function useLoginFlow() {
     }
   }, [clearAuthSession, navigate]);
 
+  const startGoogleAuth = useCallback((redirectPath?: string): void => {
+    authService.startGoogleAuth(redirectPath);
+  }, []);
+
   return {
     currentUser,
     isAuthenticated,
@@ -196,6 +203,8 @@ export function useLoginFlow() {
     isRefreshingProfile,
     submitLogin,
     proceedToEmailVerification,
+    startGoogleAuth,
+    resolveOAuthErrorMessage: mapGoogleOAuthErrorMessage,
     refreshProfile,
     logout,
   };

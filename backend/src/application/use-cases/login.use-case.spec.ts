@@ -62,10 +62,11 @@ describe("LoginUseCase", () => {
       getAccessTokenTtlSeconds: jest.fn().mockReturnValue(900),
     };
     authSessionStore = {
-      storeRefreshSession: jest.fn().mockResolvedValue(undefined),
+      storeRefreshSession: jest.fn().mockResolvedValue("STORED"),
       rotateRefreshSession: jest.fn(),
       revokeRefreshSessionFamily: jest.fn(),
       revokeAllUserSessions: jest.fn(),
+      getUserRevocationTimestamp: jest.fn().mockResolvedValue(null),
       isUserRevoked: jest.fn().mockResolvedValue(false),
     };
     logger = {

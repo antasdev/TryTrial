@@ -1,0 +1,119 @@
+import type { INestApplication, Type } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Test, type TestingModule, type TestingModuleBuilder } from "@nestjs/testing";
+import type { App } from "supertest/types";
+import { AppModule } from "../../src/app.module";
+import { configureApp } from "../../src/app.setup";
+import {
+  AUTH_SESSION_STORE,
+} from "../../src/application/interfaces/auth-session-store.interface";
+import {
+  EMAIL_SENDER,
+} from "../../src/application/interfaces/email-sender.interface";
+import {
+  PASSWORD_RESET_STORE,
+} from "../../src/application/interfaces/password-reset-store.interface";
+import {
+  VERIFICATION_STORE,
+} from "../../src/application/interfaces/verification-store.interface";
+import { USER_REPOSITORY } from "../../src/domain/repositories/user.repository.interface";
+import { FakeEmailSender } from "../fakes/fake-email.sender";
+import { InMemoryAuthSessionStore } from "../fakes/in-memory-auth-session.store";
+import { InMemoryPasswordResetStore } from "../fakes/in-memory-password-reset.store";
+import { InMemoryUserRepository } from "../fakes/in-memory-user.repository";
+import { InMemoryVerificationStore } from "../fakes/in-memory-verification.store";
+
+export const E2E_TRUSTED_ORIGIN = "http://localhost:5173";
+
+export const E2E_TEST_CONFIG = {
+  NODE_ENV: "test",
+  FRONTEND_ORIGIN: E2E_TRUSTED_ORIGIN,
+  OTP_HMAC_SECRET:
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  JWT_ACCESS_SECRET: "e2e-test-access-secret-minimum-32-characters-long-1111",
+  JWT_REFRESH_SECRET: "e2e-test-refresh-secret-minimum-32-characters-long-2222",
+  JWT_ACCESS_EXPIRES_IN: "15m",
+  JWT_REFRESH_EXPIRES_IN: "7d",
+  PASSWORD_RESET_TTL_SECONDS: "900",
+} as const;
+
+export interface CreateE2eAppOptions {
+  configOverrides?: Record<string, string | undefined>;
+  extraControllers?: Type<unknown>[];
+  userRepository?: InMemoryUserRepository;
+  verificationStore?: InMemoryVerificationStore;
+  authSessionStore?: InMemoryAuthSessionStore;
+  passwordResetStore?: InMemoryPasswordResetStore;
+  emailSender?: FakeEmailSender;
+  configureBuilder?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
+}
+
+export interface E2eAppContext {
+  app: INestApplication<App>;
+  moduleFixture: TestingModule;
+  userRepository: InMemoryUserRepository;
+  verificationStore: InMemoryVerificationStore;
+  authSessionStore: InMemoryAuthSessionStore;
+  passwordResetStore: InMemoryPasswordResetStore;
+  emailSender: FakeEmailSender;
+  configValues: Record<string, string | undefined>;
+}
+
+export async function createE2eApp(
+  options: CreateE2eAppOptions = {},
+): Promise<E2eAppContext> {
+  const userRepository = options.userRepository ?? new InMemoryUserRepository();
+  const verificationStore =
+    options.verificationStore ?? new InMemoryVerificationStore();
+  const authSessionStore =
+    options.authSessionStore ?? new InMemoryAuthSessionStore();
+  const passwordResetStore =
+    options.passwordResetStore ?? new InMemoryPasswordResetStore();
+  const emailSender = options.emailSender ?? new FakeEmailSender();
+
+  const configValues: Record<string, string | undefined> = {
+    ...E2E_TEST_CONFIG,
+    ...options.configOverrides,
+  };
+
+  let builder = Test.createTestingModule({
+    imports: [AppModule],
+    ...(options.extraControllers
+      ? { controllers: options.extraControllers }
+      : {}),
+  })
+    .overrideProvider(ConfigService)
+    .useValue({
+      get: (key: string) => configValues[key],
+    })
+    .overrideProvider(USER_REPOSITORY)
+    .useValue(userRepository)
+    .overrideProvider(VERIFICATION_STORE)
+    .useValue(verificationStore)
+    .overrideProvider(AUTH_SESSION_STORE)
+    .useValue(authSessionStore)
+    .overrideProvider(PASSWORD_RESET_STORE)
+    .useValue(passwordResetStore)
+    .overrideProvider(EMAIL_SENDER)
+    .useValue(emailSender);
+
+  if (options.configureBuilder) {
+    builder = options.configureBuilder(builder);
+  }
+
+  const moduleFixture = await builder.compile();
+  const app = moduleFixture.createNestApplication<INestApplication<App>>();
+  configureApp(app);
+  await app.init();
+
+  return {
+    app,
+    moduleFixture,
+    userRepository,
+    verificationStore,
+    authSessionStore,
+    passwordResetStore,
+    emailSender,
+    configValues,
+  };
+}

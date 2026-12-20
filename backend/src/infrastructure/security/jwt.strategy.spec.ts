@@ -1,5 +1,5 @@
 import type { Request } from "express";
-import type { AuthenticateAccessTokenUseCase } from "../../application/use-cases/authenticate-access-token.use-case";
+import type { IAuthenticateAccessTokenUseCase } from "../../application/interfaces/authenticate-access-token-use-case.interface";
 import { AccountStatus } from "../../domain/enums/account-status.enum";
 import { UserRole } from "../../domain/enums/user-role.enum";
 import { AccessTokenUnauthorizedException } from "../../domain/exceptions/domain.exception";
@@ -13,19 +13,17 @@ describe("JwtStrategy", () => {
     status: AccountStatus.ACTIVE,
   };
 
-  let useCase: jest.Mocked<Pick<AuthenticateAccessTokenUseCase, "execute">>;
+  let useCase: jest.Mocked<IAuthenticateAccessTokenUseCase>;
   let strategy: JwtStrategy;
 
   beforeEach(() => {
     useCase = {
       execute: jest.fn().mockResolvedValue(authenticatedUser),
     };
-    strategy = new JwtStrategy(
-      useCase as unknown as AuthenticateAccessTokenUseCase,
-    );
+    strategy = new JwtStrategy(useCase);
   });
 
-  it("delegates validate() to AuthenticateAccessTokenUseCase", async () => {
+  it("delegates validate() to IAuthenticateAccessTokenUseCase", async () => {
     const result = await strategy.validate("bearer-access-jwt");
 
     expect(useCase.execute).toHaveBeenCalledWith({

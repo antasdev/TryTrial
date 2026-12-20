@@ -1,10 +1,9 @@
 import { AccountStatus } from "../../domain/enums/account-status.enum";
 import {
-  AccountInactiveException,
-  AccountSuspendedException,
   PasswordResetFinalizationException,
   PasswordResetTokenInvalidException,
 } from "../../domain/exceptions/domain.exception";
+import { assertAccountNotSuspendedOrInactive } from "../../domain/policies/account-lifecycle.policy";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import type {
   ResetPasswordCommand,
@@ -67,13 +66,7 @@ export class ResetPasswordUseCase {
         throw new PasswordResetTokenInvalidException();
       }
 
-      if (user.status === AccountStatus.BLOCKED) {
-        throw new AccountSuspendedException();
-      }
-
-      if (user.status === AccountStatus.INACTIVE) {
-        throw new AccountInactiveException();
-      }
+      assertAccountNotSuspendedOrInactive(user);
 
       if (
         user.status !== AccountStatus.ACTIVE ||
@@ -93,15 +86,13 @@ export class ResetPasswordUseCase {
       newPasswordHash = await this.passwordHasher.hash(command.newPassword);
 
       // Abort safely before touching PostgreSQL if superseded while hashing.
-      if (this.passwordResetStore.confirmResetTokenReservation) {
-        const stillCurrent =
-          await this.passwordResetStore.confirmResetTokenReservation(
-            tokenHash,
-            lockToken,
-          );
-        if (!stillCurrent) {
-          throw new PasswordResetTokenInvalidException();
-        }
+      const stillCurrent =
+        await this.passwordResetStore.confirmResetTokenReservation(
+          tokenHash,
+          lockToken,
+        );
+      if (!stillCurrent) {
+        throw new PasswordResetTokenInvalidException();
       }
 
       const updated = await this.userRepository.updatePasswordHash(

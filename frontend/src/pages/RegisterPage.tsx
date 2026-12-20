@@ -1,10 +1,11 @@
-import { AuthLayout } from '../components/auth/AuthLayout';
-import { RegistrationForm } from '../components/auth/RegistrationForm';
+import { BrandingSection } from '../components/organisms/branding/BrandingSection';
+import { RegistrationForm } from '../components/organisms/auth/RegistrationForm';
+import { AuthenticationTemplate } from '../components/templates/AuthenticationTemplate';
 
 export function RegisterPage() {
   return (
-    <AuthLayout>
+    <AuthenticationTemplate branding={<BrandingSection />}>
       <RegistrationForm />
-    </AuthLayout>
+    </AuthenticationTemplate>
   );
 }

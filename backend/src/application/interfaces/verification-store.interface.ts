@@ -70,5 +70,5 @@ export interface IVerificationStore {
     tokenHash: string,
   ): Promise<VerificationTokenResolution | null>;
   consumeVerificationStatusToken(tokenHash: string): Promise<boolean>;
-  clearPendingVerification?(userId: string): Promise<void>;
+  clearPendingVerification(userId: string): Promise<void>;
 }

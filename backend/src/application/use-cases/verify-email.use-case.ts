@@ -1,11 +1,13 @@
 import { AccountStatus } from "../../domain/enums/account-status.enum";
 import {
   AccountAlreadyVerifiedException,
-  AccountInactiveException,
-  AccountSuspendedException,
   OtpAttemptLimitExceededException,
   OtpInvalidOrExpiredException,
 } from "../../domain/exceptions/domain.exception";
+import {
+  assertAccountNotSuspendedOrInactive,
+  assertAccountPendingVerification,
+} from "../../domain/policies/account-lifecycle.policy";
 import type {
   ActivatePendingUserOutcome,
   IUserRepository,
@@ -41,7 +43,7 @@ export class VerifyEmailUseCase {
       throw new OtpInvalidOrExpiredException();
     }
 
-    this.assertPendingStatus(user.status);
+    assertAccountPendingVerification(user);
 
     const submittedOtpHash = this.otpService.hashOtp(otp);
     const lockToken = this.otpService.generateOpaqueToken();
@@ -66,7 +68,7 @@ export class VerifyEmailUseCase {
         const latestUser =
           await this.userRepository.findForVerificationByEmail(email);
         if (latestUser) {
-          this.assertPendingStatus(latestUser.status);
+          assertAccountPendingVerification(latestUser);
         }
         throw new OtpInvalidOrExpiredException();
       }
@@ -118,19 +120,6 @@ export class VerifyEmailUseCase {
     };
   }
 
-  private assertPendingStatus(status: AccountStatus): void {
-    switch (status) {
-      case AccountStatus.ACTIVE:
-        throw new AccountAlreadyVerifiedException();
-      case AccountStatus.BLOCKED:
-        throw new AccountSuspendedException();
-      case AccountStatus.INACTIVE:
-        throw new AccountInactiveException();
-      case AccountStatus.PENDING_VERIFICATION:
-        return;
-    }
-  }
-
   private throwForNonActivatedOutcome(
     status: Exclude<ActivatePendingUserOutcome["status"], "ACTIVATED">,
   ): never {
@@ -138,9 +127,14 @@ export class VerifyEmailUseCase {
       case "ALREADY_ACTIVE":
         throw new AccountAlreadyVerifiedException();
       case "BLOCKED":
-        throw new AccountSuspendedException();
       case "INACTIVE":
-        throw new AccountInactiveException();
+        assertAccountNotSuspendedOrInactive({
+          status:
+            status === "BLOCKED"
+              ? AccountStatus.BLOCKED
+              : AccountStatus.INACTIVE,
+        });
+        throw new OtpInvalidOrExpiredException();
       case "NOT_FOUND":
         throw new OtpInvalidOrExpiredException();
     }

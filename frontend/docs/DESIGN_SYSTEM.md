@@ -42,7 +42,7 @@ All tokens live in [`src/styles/tokens.css`](../src/styles/tokens.css) using Tai
 ## 2. Button Variants & Usage
 
 ```tsx
-import { Button } from '../components/common/Button';
+import { Button } from '../components/atoms/Button';
 
 <Button type="submit" variant="primary" size="lg" fullWidth isLoading={isSaving} loadingText="SAVING...">
   SAVE PASSPORT
@@ -58,10 +58,10 @@ import { Button } from '../components/common/Button';
 ## 3. Input Variants & Usage
 
 ```tsx
-import { Input } from '../components/common/Input';
-import { PasswordInput } from '../components/common/PasswordInput';
+import { FormField } from '../components/molecules/FormField';
+import { PasswordInput } from '../components/molecules/PasswordInput';
 
-<Input
+<FormField
   id="clubName"
   label="CLUB NAME"
   required
@@ -79,9 +79,15 @@ import { PasswordInput } from '../components/common/PasswordInput';
 
 ---
 
-## 4. Creating New Reusable Components
+## 4. Creating New Reusable Components (Atomic Design)
 
-1. Place domain-agnostic primitives in `src/components/common/` and feature-specific UI blocks in `src/components/<feature>/`.
+See [`docs/ATOMIC_DESIGN_ARCHITECTURE.md`](./ATOMIC_DESIGN_ARCHITECTURE.md) for the complete layer rules and dependency contract:
+
+1. Follow Atomic Design layers under `src/components/`:
+   - `atoms/`: indivisible UI primitives (`Button`, `Input`, `Label`, `Checkbox`, `Badge`, `Alert`, `FormError`, `Loader`, `Divider`, `Card`).
+   - `molecules/`: small compositions of atoms (`FormField`, `PasswordInput`, `CheckboxField`, `OTPInput`, `PasswordStrength`, `Modal`, `AuthHeader`, `AuthFooter`, `GoogleAuthButton`, `ButtonLink`, `FeatureCard`, `TestimonialCard`).
+   - `organisms/`: domain feature sections (`organisms/auth/*`, `organisms/branding/*`, `organisms/passport/*`, `organisms/splash/*`).
+   - `templates/`: slot-based layout skeletons (`AuthenticationTemplate`, `CenteredStatusTemplate`).
 2. Consume semantic design tokens (`bg-bg-card`, `text-text-secondary`, `border-border-subtle`, `rounded-input`, etc.) instead of raw hex literals.
-3. Keep components free of Axios/Zustand calls; pass data and callbacks via strict TypeScript props.
+3. Keep atoms, molecules, and templates free of Axios, `authService`, and Zustand store calls; pass data and callbacks via strict TypeScript props or wire side effects through hooks inside organisms/pages.
 4. Preserve accessibility (`aria-invalid`, `aria-describedby`, `role="alert"` / `role="status"`, keyboard navigation) and test responsive layout at `< 640px` (`mobile`) and `>= 1024px` (`lg`).

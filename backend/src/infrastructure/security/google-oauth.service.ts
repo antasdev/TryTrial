@@ -26,8 +26,8 @@ interface ValidatedGoogleConfig {
 
 @Injectable()
 export class GoogleOAuthService implements IGoogleOAuthClient, OnModuleInit {
-  private oauthClient: OAuth2Client | null = null;
-  private cachedConfigKey: string | null = null;
+  #oauthClient: OAuth2Client | null = null;
+  #cachedConfigKey: string | null = null;
 
   constructor(
     private readonly configService: ConfigService,
@@ -39,12 +39,12 @@ export class GoogleOAuthService implements IGoogleOAuthClient, OnModuleInit {
       return;
     }
 
-    this.getValidatedConfig();
+    this.#getValidatedConfig();
   }
 
   buildAuthorizationUrl(input: BuildGoogleAuthorizationUrlInput): string {
-    const config = this.getValidatedConfig();
-    const client = this.getOrCreateClient(config);
+    const config = this.#getValidatedConfig();
+    const client = this.#getOrCreateClient(config);
 
     return client.generateAuthUrl({
       access_type: "online",
@@ -61,8 +61,8 @@ export class GoogleOAuthService implements IGoogleOAuthClient, OnModuleInit {
   async exchangeCodeAndVerifyIdToken(
     input: ExchangeGoogleCodeInput,
   ): Promise<VerifiedGoogleIdentity> {
-    const config = this.getValidatedConfig();
-    const client = this.getOrCreateClient(config);
+    const config = this.#getValidatedConfig();
+    const client = this.#getOrCreateClient(config);
 
     let idToken: string | undefined;
     try {
@@ -140,21 +140,21 @@ export class GoogleOAuthService implements IGoogleOAuthClient, OnModuleInit {
     }
   }
 
-  private getOrCreateClient(config: ValidatedGoogleConfig): OAuth2Client {
+  #getOrCreateClient(config: ValidatedGoogleConfig): OAuth2Client {
     const configKey = `${config.clientId}|${config.callbackUrl}`;
-    if (!this.oauthClient || this.cachedConfigKey !== configKey) {
-      this.oauthClient = new OAuth2Client({
+    if (!this.#oauthClient || this.#cachedConfigKey !== configKey) {
+      this.#oauthClient = new OAuth2Client({
         clientId: config.clientId,
         clientSecret: config.clientSecret,
         redirectUri: config.callbackUrl,
       });
-      this.cachedConfigKey = configKey;
+      this.#cachedConfigKey = configKey;
     }
 
-    return this.oauthClient;
+    return this.#oauthClient;
   }
 
-  private getValidatedConfig(): ValidatedGoogleConfig {
+  #getValidatedConfig(): ValidatedGoogleConfig {
     const clientId = this.configService.get<string>("GOOGLE_CLIENT_ID")?.trim();
     const clientSecret = this.configService
       .get<string>("GOOGLE_CLIENT_SECRET")

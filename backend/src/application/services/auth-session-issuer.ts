@@ -1,63 +1,16 @@
-import { AccountStatus } from "../../domain/enums/account-status.enum";
+import type { AccountLoginLifecycleSnapshot } from "../../domain/policies/account-lifecycle.policy";
 import { UserRole } from "../../domain/enums/user-role.enum";
-import {
-  AccountErasurePendingException,
-  AccountInactiveException,
-  AccountNotVerifiedException,
-  AccountSuspendedException,
-} from "../../domain/exceptions/domain.exception";
 import type { LoginExecutionResult } from "../dto/login.dto";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
 import type { IAuthSessionStore } from "../interfaces/auth-session-store.interface";
 import type { ITokenService } from "../interfaces/token-service.interface";
 
-export interface AccountLifecycleCheckUser {
-  status: AccountStatus;
-  emailVerifiedAt: Date | null;
-  erasureRequestedAt: Date | null;
-  erasureScheduledAt: Date | null;
-  erasureCompletedAt: Date | null;
-}
-
-export interface SessionIssuableUser extends AccountLifecycleCheckUser {
+export interface SessionIssuableUser extends AccountLoginLifecycleSnapshot {
   userId: string;
   email: string;
   role: UserRole;
   userName: string;
   displayName: string;
-}
-
-/**
- * Enforces TryTrial account lifecycle and erasure eligibility prior to issuing
- * authentication tokens (used across password and OAuth login flows).
- */
-export function assertAccountCanLogin(user: AccountLifecycleCheckUser): void {
-  if (user.status === AccountStatus.BLOCKED) {
-    throw new AccountSuspendedException();
-  }
-
-  if (user.status === AccountStatus.INACTIVE) {
-    if (
-      user.erasureRequestedAt &&
-      !user.erasureCompletedAt &&
-      user.erasureScheduledAt &&
-      user.erasureScheduledAt.getTime() > Date.now()
-    ) {
-      throw new AccountErasurePendingException(
-        user.erasureRequestedAt,
-        user.erasureScheduledAt,
-      );
-    }
-
-    throw new AccountInactiveException();
-  }
-
-  if (
-    user.status === AccountStatus.PENDING_VERIFICATION ||
-    user.emailVerifiedAt === null
-  ) {
-    throw new AccountNotVerifiedException();
-  }
 }
 
 export interface IssueLoginSessionDeps {
@@ -86,9 +39,7 @@ export async function issueLoginSession(
   const expectedRevokedBeforeMs =
     options.expectedRevokedBeforeMs !== undefined
       ? options.expectedRevokedBeforeMs
-      : deps.authSessionStore.getUserRevocationTimestamp
-        ? await deps.authSessionStore.getUserRevocationTimestamp(user.userId)
-        : null;
+      : await deps.authSessionStore.getUserRevocationTimestamp(user.userId);
 
   let tokens;
   try {

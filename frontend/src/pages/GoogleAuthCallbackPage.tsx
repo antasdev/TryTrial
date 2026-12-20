@@ -1,9 +1,8 @@
 import { useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AuthCard } from '../components/auth/AuthCard';
-import { AuthHeader } from '../components/auth/AuthHeader';
-import { AuthLayout } from '../components/auth/AuthLayout';
-import { Loader } from '../components/common/Loader';
+import { GoogleCallbackStatusCard } from '../components/organisms/auth/GoogleCallbackStatusCard';
+import { BrandingSection } from '../components/organisms/branding/BrandingSection';
+import { AuthenticationTemplate } from '../components/templates/AuthenticationTemplate';
 import { useAuthStore } from '../store/auth.store';
 
 function resolveSafeRedirectTarget(rawTarget: string | null): string {
@@ -74,24 +73,8 @@ export function GoogleAuthCallbackPage() {
   ]);
 
   return (
-    <AuthLayout>
-      <AuthCard>
-        <AuthHeader
-          title="COMPLETING GOOGLE SIGN IN"
-          subtitle="Restoring your encrypted TryTrial passport session..."
-          badgeText="GOOGLE OAUTH"
-        />
-        <div
-          className="mt-8 flex flex-col items-center justify-center gap-3 py-6"
-          role="status"
-          aria-live="polite"
-        >
-          <Loader size="lg" className="text-accent-bright" />
-          <p className="text-xs font-medium tracking-wide text-zinc-400">
-            Verifying session credentials...
-          </p>
-        </div>
-      </AuthCard>
-    </AuthLayout>
+    <AuthenticationTemplate branding={<BrandingSection />}>
+      <GoogleCallbackStatusCard />
+    </AuthenticationTemplate>
   );
 }

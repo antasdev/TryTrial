@@ -26,8 +26,8 @@ interface ValidatedSmtpConfig {
 export class NodemailerEmailSender
   implements IEmailSender, OnModuleInit, OnModuleDestroy
 {
-  private transporter: Transporter | null = null;
-  private cachedFrom: string | null = null;
+  #transporter: Transporter | null = null;
+  #cachedFrom: string | null = null;
 
   constructor(private readonly configService: ConfigService) {}
 
@@ -36,24 +36,24 @@ export class NodemailerEmailSender
       return;
     }
 
-    this.getOrCreateTransporter();
+    this.#getOrCreateTransporter();
   }
 
   onModuleDestroy(): void {
-    if (!this.transporter) {
+    if (!this.#transporter) {
       return;
     }
 
-    this.transporter.close();
-    this.transporter = null;
-    this.cachedFrom = null;
+    this.#transporter.close();
+    this.#transporter = null;
+    this.#cachedFrom = null;
   }
 
   async sendRegistrationOtp(
     input: SendRegistrationOtpEmailInput,
   ): Promise<void> {
-    this.printDevelopmentOtp(input.email, input.otp, input.expiresInMinutes);
-    const { from, transporter } = this.getOrCreateTransporter();
+    this.#printDevelopmentOtp(input.email, input.otp, input.expiresInMinutes);
+    const { from, transporter } = this.#getOrCreateTransporter();
     const safeDisplayName = input.displayName.replace(/[\r\n]+/g, " ").trim();
 
     await transporter.sendMail({
@@ -65,7 +65,7 @@ export class NodemailerEmailSender
   }
 
   async sendPasswordReset(input: SendPasswordResetEmailInput): Promise<void> {
-    const { from, transporter } = this.getOrCreateTransporter();
+    const { from, transporter } = this.#getOrCreateTransporter();
     const safeDisplayName = input.displayName.replace(/[\r\n]+/g, " ").trim();
 
     await transporter.sendMail({
@@ -76,7 +76,7 @@ export class NodemailerEmailSender
     });
   }
 
-  private printDevelopmentOtp(
+  #printDevelopmentOtp(
     email: string,
     otp: string,
     expiresInMinutes: number,
@@ -90,13 +90,13 @@ export class NodemailerEmailSender
     );
   }
 
-  private getOrCreateTransporter(): { from: string; transporter: Transporter } {
-    if (this.transporter && this.cachedFrom) {
-      return { from: this.cachedFrom, transporter: this.transporter };
+  #getOrCreateTransporter(): { from: string; transporter: Transporter } {
+    if (this.#transporter && this.#cachedFrom) {
+      return { from: this.#cachedFrom, transporter: this.#transporter };
     }
 
-    const config = this.getValidatedConfig();
-    this.transporter = nodemailer.createTransport({
+    const config = this.#getValidatedConfig();
+    this.#transporter = nodemailer.createTransport({
       host: config.host,
       port: config.port,
       secure: config.secure,
@@ -105,12 +105,12 @@ export class NodemailerEmailSender
       greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
       socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
     });
-    this.cachedFrom = config.from;
+    this.#cachedFrom = config.from;
 
-    return { from: this.cachedFrom, transporter: this.transporter };
+    return { from: this.#cachedFrom, transporter: this.#transporter };
   }
 
-  private getValidatedConfig(): ValidatedSmtpConfig {
+  #getValidatedConfig(): ValidatedSmtpConfig {
     const nodeEnv = this.configService.get<string>("NODE_ENV");
     const host = this.configService.get<string>("SMTP_HOST")?.trim();
     if (!host) {
@@ -138,7 +138,7 @@ export class NodemailerEmailSender
     }
 
     const from = this.configService.get<string>("EMAIL_FROM")?.trim();
-    const extractedAddress = this.extractEmailAddress(from);
+    const extractedAddress = this.#extractEmailAddress(from);
     if (
       !from ||
       !extractedAddress ||
@@ -167,7 +167,7 @@ export class NodemailerEmailSender
     };
   }
 
-  private extractEmailAddress(fromValue?: string): string | null {
+  #extractEmailAddress(fromValue?: string): string | null {
     if (!fromValue) {
       return null;
     }

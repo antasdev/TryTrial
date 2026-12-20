@@ -27,7 +27,12 @@ if not raw then
   return "MISSING"
 end
 
-local record = cjson.decode(raw)
+local ok, record = pcall(cjson.decode, raw)
+if not ok or type(record) ~= "table" or record[1] ~= nil then
+  redis.call("DEL", KEYS[1])
+  return "MISSING"
+end
+
 if record.consumed == true then
   return "CONSUMED"
 end
@@ -78,16 +83,50 @@ return "RESERVED"
 `;
 
 const CONSUME_VERIFIED_OTP_LUA = `
+local currentLock = redis.call("GET", KEYS[2])
+if currentLock ~= ARGV[1] then
+  return "LOCK_MISMATCH"
+end
+
 local raw = redis.call("GET", KEYS[1])
 if raw then
-  local record = cjson.decode(raw)
+  local ok, record = pcall(cjson.decode, raw)
+  if not ok or type(record) ~= "table" or record[1] ~= nil then
+    redis.call("DEL", KEYS[1])
+    redis.call("DEL", KEYS[2])
+    return "CORRUPTED"
+  end
   record.consumed = true
   record.otp_hash = ""
   redis.call("SET", KEYS[1], cjson.encode(record), "KEEPTTL")
 end
 
-if redis.call("GET", KEYS[2]) == ARGV[1] then
-  redis.call("DEL", KEYS[2])
+redis.call("DEL", KEYS[2])
+return "OK"
+`;
+
+const CLEAR_RESEND_COOLDOWN_LUA = `
+local raw = redis.call("GET", KEYS[1])
+if not raw then
+  return "MISSING"
+end
+
+local ok, record = pcall(cjson.decode, raw)
+if not ok or type(record) ~= "table" or record[1] ~= nil then
+  redis.call("DEL", KEYS[1])
+  return "CORRUPTED"
+end
+
+local pttl = tonumber(redis.call("PTTL", KEYS[1])) or -2
+if pttl == -2 then
+  return "MISSING"
+end
+
+record.cooldown_until = 0
+if pttl == -1 then
+  redis.call("SET", KEYS[1], cjson.encode(record))
+else
+  redis.call("SET", KEYS[1], cjson.encode(record), "KEEPTTL")
 end
 
 return "OK"
@@ -108,17 +147,21 @@ end
 local nowMs = tonumber(ARGV[8])
 local raw = redis.call("GET", KEYS[1])
 if raw then
-  local existing = cjson.decode(raw)
-  if existing.consumed == true then
-    return "CONSUMED"
-  end
-  local cooldownUntil = tonumber(existing.cooldown_until) or 0
-  if cooldownUntil > nowMs then
-    local retryAfter = math.ceil((cooldownUntil - nowMs) / 1000)
-    if retryAfter < 1 then
-      retryAfter = 1
+  local ok, existing = pcall(cjson.decode, raw)
+  if not ok or type(existing) ~= "table" or existing[1] ~= nil then
+    redis.call("DEL", KEYS[1])
+  else
+    if existing.consumed == true then
+      return "CONSUMED"
     end
-    return "COOLDOWN_ACTIVE:" .. tostring(retryAfter)
+    local cooldownUntil = tonumber(existing.cooldown_until) or 0
+    if cooldownUntil > nowMs then
+      local retryAfter = math.ceil((cooldownUntil - nowMs) / 1000)
+      if retryAfter < 1 then
+        retryAfter = 1
+      end
+      return "COOLDOWN_ACTIVE:" .. tostring(retryAfter)
+    end
   end
 end
 
@@ -164,7 +207,12 @@ if not raw then
   return "NO_RECORD"
 end
 
-local record = cjson.decode(raw)
+local ok, record = pcall(cjson.decode, raw)
+if not ok or type(record) ~= "table" or record[1] ~= nil then
+  redis.call("DEL", KEYS[1])
+  return "NO_RECORD"
+end
+
 if tostring(record.issuance_id or "") ~= tostring(ARGV[2]) or tostring(record.otp_hash or "") ~= tostring(ARGV[1]) then
   return "MISMATCHED_ISSUANCE"
 end
@@ -243,16 +291,9 @@ export class RedisVerificationStore implements IVerificationStore {
 
   async clearResendCooldown(userId: string): Promise<void> {
     const client = await this.redisClientService.getReadyClient();
-
     const otpKey = `otp:email_verify:${userId}`;
-    const raw = await client.get(otpKey);
-    if (!raw) {
-      return;
-    }
 
-    const parsed = JSON.parse(raw) as StoredOtpRecord;
-    parsed.cooldown_until = 0;
-    await client.set(otpKey, JSON.stringify(parsed), "KEEPTTL");
+    await client.eval(CLEAR_RESEND_COOLDOWN_LUA, 1, otpKey);
   }
 
   async verifyAndReserveOtp(

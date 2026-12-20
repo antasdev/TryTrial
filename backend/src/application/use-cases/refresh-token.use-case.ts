@@ -1,10 +1,9 @@
 import { AccountStatus } from "../../domain/enums/account-status.enum";
 import {
-  AccountInactiveException,
-  AccountSuspendedException,
   RefreshTokenInvalidException,
   RefreshTokenReuseDetectedException,
 } from "../../domain/exceptions/domain.exception";
+import { assertAccountNotSuspendedOrInactive } from "../../domain/policies/account-lifecycle.policy";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import type {
   RefreshTokenCommand,
@@ -59,14 +58,12 @@ export class RefreshTokenUseCase {
       throw new RefreshTokenInvalidException();
     }
 
-    if (user.status === AccountStatus.BLOCKED) {
+    if (
+      user.status === AccountStatus.BLOCKED ||
+      user.status === AccountStatus.INACTIVE
+    ) {
       await this.revokeAllUserSessionsSafely(user.userId, claims.familyId);
-      throw new AccountSuspendedException();
-    }
-
-    if (user.status === AccountStatus.INACTIVE) {
-      await this.revokeAllUserSessionsSafely(user.userId, claims.familyId);
-      throw new AccountInactiveException();
+      assertAccountNotSuspendedOrInactive(user);
     }
 
     if (
@@ -77,9 +74,8 @@ export class RefreshTokenUseCase {
       throw new RefreshTokenInvalidException();
     }
 
-    const revokedBeforeMs = this.authSessionStore.getUserRevocationTimestamp
-      ? await this.authSessionStore.getUserRevocationTimestamp(user.userId)
-      : null;
+    const revokedBeforeMs =
+      await this.authSessionStore.getUserRevocationTimestamp(user.userId);
 
     if (
       revokedBeforeMs !== null &&

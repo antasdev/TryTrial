@@ -1,9 +1,12 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { PassportStrategy } from "@nestjs/passport";
 import type { Request } from "express";
 import { ExtractJwt } from "passport-jwt";
 import type { AuthenticatedUser } from "../../application/dto/authenticated-user.dto";
-import { AuthenticateAccessTokenUseCase } from "../../application/use-cases/authenticate-access-token.use-case";
+import {
+  AUTHENTICATE_ACCESS_TOKEN_USE_CASE,
+  type IAuthenticateAccessTokenUseCase,
+} from "../../application/interfaces/authenticate-access-token-use-case.interface";
 import { AccessTokenUnauthorizedException } from "../../domain/exceptions/domain.exception";
 
 type PassportVerifyDone = (
@@ -51,7 +54,7 @@ class PassportBearerStrategyBase {
 
 /**
  * Passport JWT strategy that delegates Bearer access-token verification,
- * Redis revocation lookup, and PostgreSQL status checks to AuthenticateAccessTokenUseCase.
+ * Redis revocation lookup, and PostgreSQL status checks via IAuthenticateAccessTokenUseCase.
  */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(
@@ -59,7 +62,8 @@ export class JwtStrategy extends PassportStrategy(
   "jwt",
 ) {
   constructor(
-    private readonly authenticateAccessTokenUseCase: AuthenticateAccessTokenUseCase,
+    @Inject(AUTHENTICATE_ACCESS_TOKEN_USE_CASE)
+    private readonly authenticateAccessTokenUseCase: IAuthenticateAccessTokenUseCase,
   ) {
     super();
   }

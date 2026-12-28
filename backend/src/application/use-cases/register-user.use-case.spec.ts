@@ -32,6 +32,9 @@ describe("RegisterUserUseCase", () => {
   beforeEach(() => {
     userRepository = {
       findById: jest.fn(),
+      findOwnProfileByUserId: jest.fn(),
+      updateOwnProfileByUserId: jest.fn(),
+      updateOwnProfileImageByUserId: jest.fn(),
       existsByEmail: jest.fn().mockResolvedValue(false),
       existsByUserName: jest.fn().mockResolvedValue(false),
       createPendingUserWithProfile: jest.fn().mockResolvedValue({

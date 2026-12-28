@@ -32,7 +32,7 @@ In accordance with Week 1 scope restrictions, this document intentionally exclud
 ## 2. Clean Architecture & API Design Principles
 
 - **Presentation Layer Contract:** Controllers validate DTOs, invoke authentication/authorization guards, delegate exclusively to Application Layer use cases, and map results to HTTP responses.
-- **Framework & Persistence Independence:** Domain entities and Application use cases never depend on NestJS HTTP decorators, Prisma, Redis, or AWS S3/MinIO SDKs.
+- **Framework & Persistence Independence:** Domain entities and Application use cases never depend on NestJS HTTP decorators, Prisma, Redis, or AWS S3 SDKs.
 - **No Internal Persistence Leakage:** Database-internal constructs (e.g., `password_hash`, Redis keys, `otp_hash`, raw internal object-storage credentials) are never exposed in API responses.
 - **Transactional Integrity:** Multi-step PostgreSQL mutations (club creation, invitation acceptance, join-request approval, manager transfer, leave/removal) execute inside database transactions; Redis OTP operations and external email dispatch execute explicitly outside PostgreSQL transactions.
 - **Role vs. Membership Separation:** Platform roles (`User.role`: `USER`, `ADMIN`) are separate from club membership roles (`ClubMembership.role`: `PLAYER`, `MANAGER`). Club manager authority is resolved dynamically from active `ClubMembership` records, never from a global user role.
@@ -370,7 +370,7 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   - `403 ACCOUNT_NOT_VERIFIED`: `status = PENDING_VERIFICATION` or `email_verified_at == null` (only after password verification succeeds).
   - `403 ACCOUNT_SUSPENDED`: `status = BLOCKED` (only after password verification succeeds).
   - `403 ACCOUNT_INACTIVE`: `status = INACTIVE` (deactivated or erasure completed; only after password verification succeeds).
-  - `403 ACCOUNT_ERASURE_PENDING`: Account is in the 30-day erasure grace period (`erasure_requested_at != null`, `erasure_completed_at == null`, `now < erasure_scheduled_at`). Normal login is blocked (no access/refresh tokens issued); `error.details` returns non-sensitive erasure metadata (`erasureRequestedAt`, `erasureScheduledAt`). (`erasureActionToken` will be added alongside the account erasure cancellation/inspection endpoints.)
+  - `403 ACCOUNT_ERASURE_PENDING`: Account is in the 30-day erasure grace period (`erasure_requested_at != null`, `erasure_completed_at == null`, `now < erasure_scheduled_at`). Normal login is blocked (no access/refresh tokens issued); `error.details` returns `erasureRequestedAt`, `erasureScheduledAt`, and a freshly issued scoped `erasureActionToken` (15-minute TTL) for querying `POST /api/v1/users/me/erasure-request/status` or calling `POST /api/v1/users/me/erasure-request/cancel`.
 
 #### `POST /api/v1/auth/refresh` — Refresh Access Token
 
@@ -545,17 +545,19 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 - **Success Response (`200 OK`):** Returns updated `UserProfile`.
 - **Failure Cases:** `400 VALIDATION_ERROR`, `409 USERNAME_TAKEN`.
 
-#### `PATCH /api/v1/users/me/profile/image` — Update Profile Image Reference
+#### `PATCH /api/v1/users/me/profile/image` — Validate, Promote & Update Profile Image Reference
 
-- **Purpose:** Attach a newly uploaded profile image object key (obtained from `POST /api/v1/uploads/presign`) to `UserProfile.profile_image`, commit to PostgreSQL first, and asynchronously remove any previous profile image from MinIO/AWS S3.
+- **Purpose:** Verify and atomically consume the single-use `jti` `uploadToken` (via Redis), validate the staged upload in `STORAGE_PRIVATE_BUCKET` (`staging/users/{userId}/{uuid}.{ext}`), strip EXIF/embedded metadata and re-encode to WebP via `Sharp`, upload the sanitized image server-side to an immutable `public/users/{userId}/{uuid}.webp` key in `STORAGE_PRIVATE_BUCKET` -> `STORAGE_PUBLIC_BUCKET`, commit `finalKey` to PostgreSQL first, and asynchronously remove both the staging object and any previous managed profile image.
 - **Authentication:** Required (`ACTIVE` user)
 - **Request Body:**
 ```json
 {
-  "objectKey": "public/users/550e8400-e29b-41d4-a716-446655440000/avatar.webp"
+  "objectKey": "staging/users/550e8400-e29b-41d4-a716-446655440000/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d.png",
+  "uploadToken": "<hmac-signed-single-use-upload-intent-token>"
 }
 ```
-- **Success Response (`200 OK`):** Returns `{ "profileImageKey": "...", "profileImageUrl": "..." }`.
+- **Success Response (`200 OK`):** Returns `{ "profileImageKey": "public/users/.../final.webp", "profileImageUrl": "..." }`.
+- **Failure Cases:** `400 VALIDATION_ERROR`, `400 FILE_VALIDATION_FAILED` (missing staging object, empty/oversized >5 MB file, animated/multi-page image, magic-byte/MIME mismatch, corrupt image, or excessive pixel dimensions), `403 FORBIDDEN` (invalid, expired, already-consumed `jti`, or mismatched `uploadToken`, staging key ownership mismatch, or S3 metadata mismatch), `404 PROFILE_NOT_FOUND`.
 
 ### 5.4 Account Management & Administrative Suspension
 
@@ -565,6 +567,10 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 - **Authentication:** Required (`ACTIVE` user; password confirmation optional/recommended)
 - **Success Response (`200 OK`):** `{ "status": "INACTIVE" }`.
 - **Business Constraints:** If the user is currently the sole active `MANAGER` of an `ACTIVE` club, they must first transfer manager responsibility (`UC-CLUB-12`) or deactivate the club (`POST /api/v1/clubs/:clubId/deactivate`).
+- **Failure Cases:**
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or Redis-revoked Bearer access token (or missing user record).
+  - `403 ACCOUNT_NOT_VERIFIED` / `403 ACCOUNT_SUSPENDED` / `403 ACCOUNT_INACTIVE` / `403 ACCOUNT_ERASURE_PENDING`: Account is unverified, administratively `BLOCKED`, already `INACTIVE`, or concurrently entered a pending erasure grace period.
+  - `500 INTERNAL_SERVER_ERROR`: Unexpected PostgreSQL or Redis failure (including post-commit Redis session-revocation failure, where `User.status` in PostgreSQL is already committed as `INACTIVE`).
 
 #### `POST /api/v1/users/me/erasure-request` — Request Account Erasure (30-Day Grace Period)
 
@@ -585,6 +591,10 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
+- **Failure Cases:**
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or Redis-revoked Bearer access token (or missing user record).
+  - `403 ACCOUNT_NOT_VERIFIED` / `403 ACCOUNT_SUSPENDED` / `403 ACCOUNT_INACTIVE` / `403 ACCOUNT_ERASURE_PENDING`: Account is unverified, administratively `BLOCKED`, already `INACTIVE`, or already in a pending erasure grace period.
+  - `500 INTERNAL_SERVER_ERROR`: Unexpected PostgreSQL or Redis failure (including post-commit Redis revocation or `erasureActionToken` persistence failure; no unstored `erasureActionToken` is returned, and if PostgreSQL already committed the erasure schedule, the user can obtain a fresh token via `POST /api/v1/auth/login`).
 
 #### `POST /api/v1/users/me/erasure-request/status` — Retrieve Account Erasure Status
 
@@ -605,7 +615,10 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
-- **Failure Cases:** `401 VERIFICATION_TOKEN_INVALID` (invalid/expired scoped token).
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Missing request body, empty/non-string/oversized `erasureActionToken` (`> 512` chars), or unexpected extra fields.
+  - `401 VERIFICATION_TOKEN_INVALID`: Invalid token format, expired/missing scoped token in Redis, missing user record, or absent erasure history.
+  - `500 INTERNAL_SERVER_ERROR`: Unexpected Redis or PostgreSQL failure during token lookup or status retrieval.
 
 #### `POST /api/v1/users/me/erasure-request/cancel` — Cancel Pending Account Erasure
 
@@ -613,7 +626,12 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 - **Authentication:** Scoped `erasureActionToken` in request body
 - **Request Body:** `{ "erasureActionToken": "<short-lived-scoped-token>" }`
 - **Success Response (`200 OK`):** `{ "erasureStatus": "CANCELLED", "erasureCancelledAt": "...", "accountStatus": "ACTIVE" }`.
-- **Failure Cases:** `401 VERIFICATION_TOKEN_INVALID`, `409 ERASURE_CANCELLATION_EXPIRED` (grace period ended or already anonymized).
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Missing request body, empty/non-string/oversized `erasureActionToken` (`> 512` chars), or unexpected extra fields.
+  - `401 VERIFICATION_TOKEN_INVALID`: Invalid token format, invalid/expired/missing scoped token in Redis, concurrent cancellation already in progress, missing user record, or lost pre-commit Redis reservation lease before database update.
+  - `409 ERASURE_CANCELLATION_EXPIRED`: Grace period ended (`now >= erasure_scheduled_at`), erasure already completed (`erasure_completed_at != null`), or no pending erasure request remains to cancel (e.g., already cancelled).
+  - `500 INTERNAL_SERVER_ERROR`: Unexpected Redis reservation error or pre-commit PostgreSQL transaction failure (PostgreSQL changes are rolled back and the Redis reservation is released when reachable).
+  - `503 SERVICE_UNAVAILABLE`: PostgreSQL cancellation has **already committed**, but post-commit Redis `erasureActionToken` consumption failed or lost reservation ownership (`Account erasure was cancelled, but the cancellation action token could not be finalized at this time. Please check erasure status before retrying.`). Do not assume PostgreSQL rolled back; the account may already be `CANCELLED`, so query `POST /api/v1/users/me/erasure-request/status` before retrying.
 
 ### 5.5 Google Authentication APIs (OAuth 2.0 / OpenID Connect)
 
@@ -925,7 +943,7 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 #### `GET /api/v1/manager-applications/:applicationId/proof-url` — Get Presigned Download URL for Proof Document
 
-- **Purpose:** Generate a short-lived (2–5 minute) presigned GET URL to inspect the private `proof_document_url` stored in AWS S3 / MinIO.
+- **Purpose:** Generate a short-lived (2–5 minute) presigned GET URL to inspect the private `proof_document_url` stored in AWS S3.
 - **Authentication:** Required (`Bearer JWT`, `ACTIVE` user)
 - **Authorization:** Only the application owner (`application.user_id === currentUser.id`) or an `ADMIN` (`User.role === ADMIN`).
 - **Validation Rules:** `applicationId` must be a valid UUID v4.
@@ -1375,28 +1393,27 @@ User-to-user blocking (`UserBlock`) is directional and completely separate from 
 
 ## 9. File Upload APIs
 
-Week 1 uses an application-level S3-compatible storage abstraction backed by **MinIO** (local development) and **AWS S3** (staging and production).
+TryTrial uses an application-level AWS S3 storage abstraction (`IFileStorageService` port implemented by `S3FileStorageService`) backed by **AWS S3** in both **development** and **production** environments using separate environment-specific buckets.
 
-#### `POST /api/v1/uploads/presign` — Request Presigned Upload URL
+#### `POST /api/v1/uploads/presign` — Request Presigned Upload Policy
 
-- **Purpose:** Issue a short-lived presigned PUT upload URL and server-assigned UUID object key for Week 1 file uploads.
+- **Purpose:** Issue a short-lived AWS S3 presigned **POST** upload policy (`multipart/form-data`) targeting a private **staging** key (`staging/users/{userId}/{uuid}.{ext}` in `STORAGE_PRIVATE_BUCKET`) alongside an HMAC-signed single-use (`jti`) `uploadToken`. Presigned POST enforces `content-length-range`, exact `Content-Type`, and signed metadata (`x-amz-meta-owner-id`, `x-amz-meta-purpose`) at the S3 edge, while browsers never receive write access to final `public/users/...` keys.
 - **Authentication:** Required (`ACTIVE` user)
 - **Upload Purposes, Buckets, and Validation Rules:**
 
-| `purpose` | Authorization | Bucket Access | Allowed MIME Types | Max Size |
+| `purpose` | Authorization | Staging / Final Destination | Allowed MIME Types | Max Size |
 |---|---|---|---|---|
-| `USER_PROFILE_IMAGE` | Authenticated `ACTIVE` user | Public (UUID key) | `image/jpeg`, `image/png`, `image/webp` | 5 MB |
+| `USER_PROFILE_IMAGE` | Authenticated `ACTIVE` user | Private staging -> Public WebP (`public/users/...`) | `image/jpeg`, `image/png`, `image/webp` | 5 MB |
 | `CLUB_LOGO` | Approved manager creating club, or active `MANAGER` of `clubId` | Public (UUID key) | `image/jpeg`, `image/png`, `image/webp` | 5 MB |
 | `CLUB_COVER_IMAGE` | Approved manager creating club, or active `MANAGER` of `clubId` | Public (UUID key) | `image/jpeg`, `image/png`, `image/webp` | 5 MB |
 | `MANAGER_PROOF_DOCUMENT` | Authenticated `ACTIVE` user eligible to apply | **Private bucket** | `application/pdf`, `image/jpeg`, `image/png` | 10 MB |
 
-- **Request Body:**
+- **Request Body (`USER_PROFILE_IMAGE` example):**
 ```json
 {
-  "purpose": "MANAGER_PROOF_DOCUMENT",
-  "contentType": "application/pdf",
-  "fileSize": 1048576,
-  "clubId": null
+  "purpose": "USER_PROFILE_IMAGE",
+  "contentType": "image/webp",
+  "fileSize": 1048576
 }
 ```
 - **Success Response (`200 OK`):**
@@ -1404,19 +1421,32 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 {
   "success": true,
   "data": {
-    "uploadUrl": "https://s3.region.amazonaws.com/...",
-    "objectKey": "private/manager-proofs/550e8400.../uuid.pdf",
-    "expiresInSeconds": 300,
-    "requiredHeaders": { "Content-Type": "application/pdf" }
+    "uploadMethod": "POST",
+    "uploadUrl": "https://trytrial-dev-private.s3.us-east-1.amazonaws.com",
+    "fields": {
+      "key": "staging/users/550e8400-e29b-41d4-a716-446655440000/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d.webp",
+      "Content-Type": "image/webp",
+      "x-amz-meta-owner-id": "550e8400-e29b-41d4-a716-446655440000",
+      "x-amz-meta-purpose": "USER_PROFILE_IMAGE",
+      "Policy": "<base64-policy>",
+      "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+      "X-Amz-Credential": "...",
+      "X-Amz-Date": "...",
+      "X-Amz-Signature": "..."
+    },
+    "objectKey": "staging/users/550e8400-e29b-41d4-a716-446655440000/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d.webp",
+    "uploadToken": "<hmac-signed-single-use-upload-intent-token>",
+    "expiresInSeconds": 300
   },
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
-- **Failure Cases:** `400 FILE_VALIDATION_FAILED` (unsupported MIME type, size > limit), `403 FORBIDDEN` (unauthorized `CLUB_*` upload).
-- **Post-Upload Verification, Replacement & Deletion:**
-  - When the client submits `objectKey` to the domain endpoint (`PATCH /users/me/profile/image`, `PATCH /clubs/:clubId`, `POST /clubs`, `POST /manager-applications`), the backend verifies object existence, file size, and **magic bytes** before persisting.
-  - Replacing `profile_image`, `logo_url`, or `cover_image_url` commits the new key to PostgreSQL first and deletes the prior object afterward.
-  - Private `proof_document_url` objects cannot be overwritten or deleted while `PENDING` or `APPROVED`, are accessible only via `GET /api/v1/manager-applications/:applicationId/proof-url` (applicant or `ADMIN`), and are purged from AWS S3/MinIO **90 days** after application resolution (absent active dispute/legal hold).
+- **Frontend Upload Flow:** Construct a `FormData` payload appending every key/value in `fields` before appending the `file` field, execute `POST` directly to `uploadUrl` (never send backend auth headers or cookies to S3), then submit `{ objectKey, uploadToken }` to `PATCH /api/v1/users/me/profile/image`.
+- **Failure Cases:** `400 VALIDATION_ERROR`, `400 FILE_VALIDATION_FAILED` (unsupported MIME type or invalid `fileSize` > 5 MB), `403 FORBIDDEN` (unauthorized upload purpose/resource), `503 STORAGE_UNAVAILABLE` (storage provider unavailable).
+- **Post-Upload Verification, Promotion, Replacement & Deletion:**
+  - When the client submits `{ objectKey, uploadToken }` to `PATCH /api/v1/users/me/profile/image`, the backend verifies the signed `uploadToken`, atomically consumes its `jti` claim in Redis (preventing concurrent or repeat reuse), verifies staging key ownership, `HeadObject` existence, S3 metadata (`owner-id`, `purpose`), file size (`<= token maxFileSizeBytes`), **magic bytes**, static image integrity/dimensions (`max 4096x4096`, pixel-limit decompression bomb protection, no multi-page animations), strips EXIF/embedded metadata while re-encoding to WebP, and promotes the sanitized image server-side to an immutable final key (`public/users/{userId}/{newUuid}.webp`).
+  - Replacing `profile_image`, `logo_url`, or `cover_image_url` commits the new key to PostgreSQL first (under row-level serialization) and best-effort deletes the staging object and prior managed object afterward. If PostgreSQL persistence fails, best-effort cleanup removes both the newly promoted public object and the staging object.
+  - Private `proof_document_url` objects cannot be overwritten or deleted while `PENDING` or `APPROVED`, are accessible only via `GET /api/v1/manager-applications/:applicationId/proof-url` (applicant or `ADMIN`), and are purged from AWS S3 **90 days** after application resolution (absent active dispute/legal hold).
 
 ---
 
@@ -1498,7 +1528,7 @@ Week 1 uses an application-level S3-compatible storage abstraction backed by **M
 | **User Blocking** | `POST` | `/api/v1/users/blocks` | Directionally block another user | Bearer JWT | `ACTIVE` user |
 | **User Blocking** | `DELETE` | `/api/v1/users/blocks/:blockedUserId` | Remove directional `UserBlock` | Bearer JWT | `ACTIVE` user (blocker) |
 | **User Blocking** | `GET` | `/api/v1/users/blocks` | List users blocked by current user | Bearer JWT | `ACTIVE` user |
-| **File Uploads** | `POST` | `/api/v1/uploads/presign` | Generate MinIO/S3 presigned upload URL | Bearer JWT | `ACTIVE` user / Club `MANAGER` |
+| **File Uploads** | `POST` | `/api/v1/uploads/presign` | Generate AWS S3 presigned upload policy | Bearer JWT | `ACTIVE` user / Club `MANAGER` |
 | **Players** | `POST` | `/api/v1/players/profile` | Create optional `PlayerProfile` | Bearer JWT | `ACTIVE` user (no prior profile) |
 | **Players** | `GET` | `/api/v1/players/profile/me` | Retrieve own `PlayerProfile` | Bearer JWT | `ACTIVE` user (self) |
 | **Players** | `GET` | `/api/v1/players/:userId/profile` | Retrieve another user's `PlayerProfile` | Bearer JWT | `ACTIVE` user (`UserBlock` checked) |

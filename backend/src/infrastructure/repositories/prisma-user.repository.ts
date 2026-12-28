@@ -7,15 +7,34 @@ import {
   User as PrismaUserRecord,
   UserRole as PrismaUserRole,
 } from "../../../generated/prisma/client";
-import { UserEntity } from "../../domain/entities/user.entity";
+import {
+  UserEntity,
+  UserProfileEntity,
+} from "../../domain/entities/user.entity";
+import { AccountStatus } from "../../domain/enums/account-status.enum";
 import { AuthProvider } from "../../domain/enums/auth-provider.enum";
 import {
+  AccessTokenUnauthorizedException,
   EmailAlreadyRegisteredException,
+  ErasureCancellationExpiredException,
   GoogleAuthFailedException,
   GoogleIdentityAlreadyLinkedException,
   UsernameTakenException,
+  VerificationTokenInvalidException,
 } from "../../domain/exceptions/domain.exception";
-import { assertAccountNotSuspendedOrInactive } from "../../domain/policies/account-lifecycle.policy";
+import {
+  assertAccountCanLogin,
+  assertAccountNotSuspendedOrInactive,
+} from "../../domain/policies/account-lifecycle.policy";
+import type {
+  AccountErasureStatusRecord,
+  CancelAccountErasureInput,
+  CancelAccountErasureResult,
+  DeactivateOwnAccountResult,
+  IAccountLifecycleRepository,
+  RequestAccountErasureInput,
+  RequestAccountErasureResult,
+} from "../../domain/repositories/account-lifecycle.repository.interface";
 import { IBaseRepository } from "../../domain/repositories/base.repository.interface";
 import {
   CreateGoogleUserInput,
@@ -33,14 +52,22 @@ import {
   LoginUserRecord,
   PasswordResetUserRecord,
   SessionUserRecord,
+  UpdateOwnProfileInput,
   VerificationUserRecord,
 } from "../../domain/repositories/user.repository.interface";
+import { isPrismaRecordNotFoundError } from "../database/prisma/prisma-error.util";
 import { PrismaService } from "../database/prisma/prisma.service";
 import { UserPrismaMapper } from "../mappers/user-prisma.mapper";
 import {
   BasePrismaRepository,
   PrismaModelDelegate,
 } from "./base-prisma.repository";
+
+const CANCEL_ERASURE_TX_MAX_WAIT_MS = 5_000;
+const CANCEL_ERASURE_TX_TIMEOUT_MS = 10_000;
+const CANCEL_ERASURE_LOCK_TIMEOUT_MS = "3000";
+const CANCEL_ERASURE_STATEMENT_TIMEOUT_MS = "4000";
+const CANCEL_ERASURE_IDLE_IN_TX_TIMEOUT_MS = "4000";
 
 @Injectable()
 export class PrismaUserRepository
@@ -54,6 +81,7 @@ export class PrismaUserRepository
   implements
     IUserRepository,
     IGoogleAuthRepository,
+    IAccountLifecycleRepository,
     IBaseRepository<UserEntity>
 {
   constructor(prisma: PrismaService) {
@@ -79,6 +107,394 @@ export class PrismaUserRepository
     });
 
     return user ? UserPrismaMapper.toEntity(user) : null;
+  }
+
+  async deactivateOwnAccount(
+    userId: string,
+  ): Promise<DeactivateOwnAccountResult> {
+    return this.runInTransaction(async (tx) => {
+      const snapshot = await this.lockUserLifecycleSnapshot(tx, userId);
+
+      assertAccountCanLogin({
+        status: UserPrismaMapper.toAccountStatus(snapshot.status),
+        emailVerifiedAt: snapshot.emailVerifiedAt,
+        erasureRequestedAt: snapshot.erasureRequestedAt,
+        erasureScheduledAt: snapshot.erasureScheduledAt,
+        erasureCompletedAt: snapshot.erasureCompletedAt,
+      });
+
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data: {
+          status: PrismaAccountStatus.INACTIVE,
+        },
+        select: {
+          id: true,
+          status: true,
+        },
+      });
+
+      return {
+        userId: updated.id,
+        status: AccountStatus.INACTIVE,
+      };
+    });
+  }
+
+  async requestAccountErasure(
+    input: RequestAccountErasureInput,
+  ): Promise<RequestAccountErasureResult> {
+    return this.runInTransaction(async (tx) => {
+      const snapshot = await this.lockUserLifecycleSnapshot(tx, input.userId);
+
+      assertAccountCanLogin(
+        {
+          status: UserPrismaMapper.toAccountStatus(snapshot.status),
+          emailVerifiedAt: snapshot.emailVerifiedAt,
+          erasureRequestedAt: snapshot.erasureRequestedAt,
+          erasureScheduledAt: snapshot.erasureScheduledAt,
+          erasureCompletedAt: snapshot.erasureCompletedAt,
+        },
+        input.requestedAt.getTime(),
+      );
+
+      const updated = await tx.user.update({
+        where: { id: input.userId },
+        data: {
+          status: PrismaAccountStatus.INACTIVE,
+          erasureRequestedAt: input.requestedAt,
+          erasureScheduledAt: input.scheduledAt,
+          erasureCancelledAt: null,
+        },
+        select: {
+          id: true,
+          status: true,
+          erasureRequestedAt: true,
+          erasureScheduledAt: true,
+        },
+      });
+
+      return {
+        userId: updated.id,
+        status: AccountStatus.INACTIVE,
+        erasureRequestedAt: updated.erasureRequestedAt ?? input.requestedAt,
+        erasureScheduledAt: updated.erasureScheduledAt ?? input.scheduledAt,
+      };
+    });
+  }
+
+  async cancelAccountErasure(
+    input: CancelAccountErasureInput,
+  ): Promise<CancelAccountErasureResult> {
+    return this.runInTransaction(
+      async (tx) => {
+        // Bound lock waits, SQL execution, and idle gaps on the PostgreSQL
+        // server itself (< 15s Redis lease) so a Node.js event-loop pause
+        // after confirmReservation() cannot commit PG after lease expiry.
+        if (typeof tx.$executeRaw === "function") {
+          await tx.$executeRaw`SELECT set_config('lock_timeout', ${CANCEL_ERASURE_LOCK_TIMEOUT_MS}, true), set_config('statement_timeout', ${CANCEL_ERASURE_STATEMENT_TIMEOUT_MS}, true), set_config('idle_in_transaction_session_timeout', ${CANCEL_ERASURE_IDLE_IN_TX_TIMEOUT_MS}, true)`;
+        }
+
+        const snapshot = await this.lockUserLifecycleSnapshot(
+          tx,
+          input.userId,
+          () => new VerificationTokenInvalidException(),
+        );
+
+        const status = UserPrismaMapper.toAccountStatus(snapshot.status);
+        const isPendingErasure =
+          (status === AccountStatus.INACTIVE ||
+            status === AccountStatus.BLOCKED) &&
+          snapshot.erasureCompletedAt === null &&
+          snapshot.erasureCancelledAt === null &&
+          snapshot.erasureRequestedAt !== null &&
+          snapshot.erasureScheduledAt !== null &&
+          input.cancelledAt.getTime() < snapshot.erasureScheduledAt.getTime();
+
+        if (!isPendingErasure) {
+          throw new ErasureCancellationExpiredException();
+        }
+
+        if (input.confirmReservation) {
+          const leaseStillOwned = await input.confirmReservation();
+          if (!leaseStillOwned) {
+            throw new VerificationTokenInvalidException();
+          }
+        }
+
+        const nextStatus =
+          status === AccountStatus.BLOCKED || snapshot.blockedAt !== null
+            ? PrismaAccountStatus.BLOCKED
+            : snapshot.emailVerifiedAt !== null
+              ? PrismaAccountStatus.ACTIVE
+              : snapshot.status;
+
+        const updated = await tx.user.update({
+          where: { id: input.userId },
+          data: {
+            status: nextStatus,
+            erasureCancelledAt: input.cancelledAt,
+            erasureScheduledAt: null,
+          },
+          select: {
+            id: true,
+            status: true,
+            erasureCancelledAt: true,
+          },
+        });
+
+        return {
+          userId: updated.id,
+          accountStatus: UserPrismaMapper.toAccountStatus(updated.status),
+          erasureCancelledAt: updated.erasureCancelledAt ?? input.cancelledAt,
+        };
+      },
+      {
+        maxWait: CANCEL_ERASURE_TX_MAX_WAIT_MS,
+        timeout: CANCEL_ERASURE_TX_TIMEOUT_MS,
+      },
+    );
+  }
+
+  async findErasureStatusByUserId(
+    userId: string,
+  ): Promise<AccountErasureStatusRecord | null> {
+    const record = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        erasureRequestedAt: true,
+        erasureScheduledAt: true,
+        erasureCancelledAt: true,
+        erasureCompletedAt: true,
+      },
+    });
+
+    if (!record) {
+      return null;
+    }
+
+    return {
+      erasureRequestedAt: record.erasureRequestedAt,
+      erasureScheduledAt: record.erasureScheduledAt,
+      erasureCancelledAt: record.erasureCancelledAt,
+      erasureCompletedAt: record.erasureCompletedAt,
+    };
+  }
+
+  private async lockUserLifecycleSnapshot(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    onMissing: () => Error = () => new AccessTokenUnauthorizedException(),
+  ): Promise<{
+    status: PrismaAccountStatus;
+    emailVerifiedAt: Date | null;
+    blockedAt: Date | null;
+    erasureRequestedAt: Date | null;
+    erasureScheduledAt: Date | null;
+    erasureCancelledAt: Date | null;
+    erasureCompletedAt: Date | null;
+  }> {
+    let snapshot: {
+      status: PrismaAccountStatus;
+      emailVerifiedAt: Date | null;
+      blockedAt: Date | null;
+      erasureRequestedAt: Date | null;
+      erasureScheduledAt: Date | null;
+      erasureCancelledAt: Date | null;
+      erasureCompletedAt: Date | null;
+    } | null = null;
+
+    if (typeof tx.$queryRaw === "function") {
+      const lockedRows = await tx.$queryRaw<
+        Array<{
+          status: PrismaAccountStatus;
+          email_verified_at: Date | null;
+          blocked_at: Date | null;
+          erasure_requested_at: Date | null;
+          erasure_scheduled_at: Date | null;
+          erasure_cancelled_at: Date | null;
+          erasure_completed_at: Date | null;
+        }>
+      >`SELECT status, email_verified_at, blocked_at, erasure_requested_at, erasure_scheduled_at, erasure_cancelled_at, erasure_completed_at FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+
+      if (lockedRows.length > 0) {
+        const row = lockedRows[0];
+        snapshot = {
+          status: row.status,
+          emailVerifiedAt: row.email_verified_at,
+          blockedAt: row.blocked_at,
+          erasureRequestedAt: row.erasure_requested_at,
+          erasureScheduledAt: row.erasure_scheduled_at,
+          erasureCancelledAt: row.erasure_cancelled_at,
+          erasureCompletedAt: row.erasure_completed_at,
+        };
+      }
+    } else {
+      snapshot = await tx.user.findUnique({
+        where: { id: userId },
+        select: {
+          status: true,
+          emailVerifiedAt: true,
+          blockedAt: true,
+          erasureRequestedAt: true,
+          erasureScheduledAt: true,
+          erasureCancelledAt: true,
+          erasureCompletedAt: true,
+        },
+      });
+    }
+
+    if (!snapshot) {
+      throw onMissing();
+    }
+
+    return snapshot;
+  }
+
+  private static readonly OWN_PROFILE_SELECT = {
+    id: true,
+    userId: true,
+    userName: true,
+    displayName: true,
+    phoneNo: true,
+    dateOfBirth: true,
+    profileImage: true,
+    bio: true,
+    location: true,
+    showOnlineStatus: true,
+    lastSeenAt: true,
+    createdAt: true,
+    updatedAt: true,
+  } as const;
+
+  async findOwnProfileByUserId(
+    userId: string,
+  ): Promise<UserProfileEntity | null> {
+    const profile = await this.prisma.userProfile.findUnique({
+      where: { userId },
+      select: PrismaUserRepository.OWN_PROFILE_SELECT,
+    });
+
+    if (!profile) {
+      return null;
+    }
+
+    return UserPrismaMapper.toProfileEntity(profile);
+  }
+
+  async updateOwnProfileByUserId(
+    userId: string,
+    input: UpdateOwnProfileInput,
+  ): Promise<UserProfileEntity | null> {
+    const data: Prisma.UserProfileUpdateInput = {};
+
+    if (input.userName !== undefined) {
+      data.userName = input.userName;
+    }
+    if (input.displayName !== undefined) {
+      data.displayName = input.displayName;
+    }
+    if (input.phoneNo !== undefined) {
+      data.phoneNo = input.phoneNo;
+    }
+    if (input.dateOfBirth !== undefined) {
+      data.dateOfBirth =
+        input.dateOfBirth === null
+          ? null
+          : new Date(
+              Date.UTC(
+                input.dateOfBirth.getUTCFullYear(),
+                input.dateOfBirth.getUTCMonth(),
+                input.dateOfBirth.getUTCDate(),
+              ),
+            );
+    }
+    if (input.bio !== undefined) {
+      data.bio = input.bio;
+    }
+    if (input.location !== undefined) {
+      data.location = input.location;
+    }
+    if (input.showOnlineStatus !== undefined) {
+      data.showOnlineStatus = input.showOnlineStatus;
+    }
+
+    try {
+      const updated = await this.prisma.userProfile.update({
+        where: { userId },
+        data,
+        select: PrismaUserRepository.OWN_PROFILE_SELECT,
+      });
+
+      return UserPrismaMapper.toProfileEntity(updated);
+    } catch (error) {
+      if (isPrismaRecordNotFoundError(error)) {
+        return null;
+      }
+
+      if (this.isUniqueConstraintError(error)) {
+        const fields = this.getUniqueConstraintFields(error);
+        if (fields.some((field) => this.isUserNameConflict(field))) {
+          throw new UsernameTakenException();
+        }
+      }
+
+      throw error;
+    }
+  }
+
+  async updateOwnProfileImageByUserId(
+    userId: string,
+    profileImage: string,
+  ): Promise<{
+    profile: UserProfileEntity;
+    previousProfileImage: string | null;
+  } | null> {
+    try {
+      return await this.runInTransaction(async (tx) => {
+        let previousProfileImage: string | null;
+
+        if (typeof tx.$queryRaw === "function") {
+          const lockedRows = await tx.$queryRaw<
+            Array<{ profile_image: string | null }>
+          >`SELECT profile_image FROM user_profile WHERE user_id = ${userId}::uuid FOR UPDATE`;
+
+          if (lockedRows.length === 0) {
+            return null;
+          }
+
+          previousProfileImage = lockedRows[0].profile_image;
+        } else {
+          const existing = await tx.userProfile.findUnique({
+            where: { userId },
+            select: { profileImage: true },
+          });
+
+          if (!existing) {
+            return null;
+          }
+
+          previousProfileImage = existing.profileImage;
+        }
+
+        const updated = await tx.userProfile.update({
+          where: { userId },
+          data: { profileImage },
+          select: PrismaUserRepository.OWN_PROFILE_SELECT,
+        });
+
+        return {
+          profile: UserPrismaMapper.toProfileEntity(updated),
+          previousProfileImage,
+        };
+      });
+    } catch (error) {
+      if (isPrismaRecordNotFoundError(error)) {
+        return null;
+      }
+
+      throw error;
+    }
   }
 
   async existsById(id: string): Promise<boolean> {

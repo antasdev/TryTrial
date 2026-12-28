@@ -1,4 +1,7 @@
-import type { UserEntity } from "../entities/user.entity";
+import type {
+  UserEntity,
+  UserProfileEntity,
+} from "../entities/user.entity";
 import { AccountStatus } from "../enums/account-status.enum";
 import { UserRole } from "../enums/user-role.enum";
 
@@ -65,8 +68,32 @@ export type ActivatePendingUserOutcome =
   | { status: "BLOCKED"; user: VerificationUserRecord }
   | { status: "INACTIVE"; user: VerificationUserRecord };
 
+export interface UpdateOwnProfileInput {
+  userName?: string;
+  displayName?: string;
+  phoneNo?: string | null;
+  dateOfBirth?: Date | null;
+  bio?: string | null;
+  location?: string | null;
+  showOnlineStatus?: boolean;
+}
+
+export interface UpdateOwnProfileImageResult {
+  profile: UserProfileEntity;
+  previousProfileImage: string | null;
+}
+
 export interface IUserRepository {
   findById(id: string): Promise<UserEntity | null>;
+  findOwnProfileByUserId(userId: string): Promise<UserProfileEntity | null>;
+  updateOwnProfileByUserId(
+    userId: string,
+    input: UpdateOwnProfileInput,
+  ): Promise<UserProfileEntity | null>;
+  updateOwnProfileImageByUserId(
+    userId: string,
+    profileImage: string,
+  ): Promise<UpdateOwnProfileImageResult | null>;
   existsByEmail(email: string): Promise<boolean>;
   existsByUserName(userName: string): Promise<boolean>;
   createPendingUserWithProfile(

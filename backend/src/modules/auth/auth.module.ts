@@ -16,6 +16,10 @@ import {
   type ICryptoService,
 } from "../../application/interfaces/crypto-service.interface";
 import {
+  ERASURE_ACTION_TOKEN_STORE,
+  type IErasureActionTokenStore,
+} from "../../application/interfaces/erasure-action-token-store.interface";
+import {
   EMAIL_SENDER,
   type IEmailSender,
 } from "../../application/interfaces/email-sender.interface";
@@ -68,15 +72,13 @@ import {
   USER_REPOSITORY,
   type IUserRepository,
 } from "../../domain/repositories/user.repository.interface";
-import { PrismaService } from "../../infrastructure/database/prisma/prisma.service";
 import { NodemailerEmailSender } from "../../infrastructure/email/nodemailer-email.sender";
 import { PinoAppLogger } from "../../infrastructure/logging/pino-app.logger";
 import { RedisAuthSessionStore } from "../../infrastructure/messaging/redis-auth-session.store";
-import { RedisClientService } from "../../infrastructure/messaging/redis-client.service";
+import { RedisErasureActionTokenStore } from "../../infrastructure/messaging/redis-erasure-action-token.store";
 import { RedisOAuthStateStore } from "../../infrastructure/messaging/redis-oauth-state.store";
 import { RedisPasswordResetStore } from "../../infrastructure/messaging/redis-password-reset.store";
 import { RedisVerificationStore } from "../../infrastructure/messaging/redis-verification.store";
-import { PrismaUserRepository } from "../../infrastructure/repositories/prisma-user.repository";
 import { Argon2PasswordHasher } from "../../infrastructure/security/argon2-password-hasher";
 import { CryptoOtpService } from "../../infrastructure/security/crypto-otp.service";
 import { GoogleOAuthService } from "../../infrastructure/security/google-oauth.service";
@@ -85,24 +87,18 @@ import { JwtStrategy } from "../../infrastructure/security/jwt.strategy";
 import { NodeCryptoService } from "../../infrastructure/security/node-crypto.service";
 import { AuthController } from "../../presentation/http/controllers/auth.controller";
 import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
+import { DatabaseModule } from "../database/database.module";
+import { RedisModule } from "../redis/redis.module";
 
 @Module({
   imports: [
+    DatabaseModule,
+    RedisModule,
     JwtModule.register({}),
     PassportModule.register({ defaultStrategy: "jwt" }),
   ],
   controllers: [AuthController],
   providers: [
-    PrismaService,
-    PrismaUserRepository,
-    {
-      provide: USER_REPOSITORY,
-      useExisting: PrismaUserRepository,
-    },
-    {
-      provide: GOOGLE_AUTH_REPOSITORY,
-      useExisting: PrismaUserRepository,
-    },
     {
       provide: PASSWORD_HASHER,
       useClass: Argon2PasswordHasher,
@@ -119,7 +115,6 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
       provide: TOKEN_SERVICE,
       useClass: JwtAuthTokenService,
     },
-    RedisClientService,
     RedisVerificationStore,
     {
       provide: VERIFICATION_STORE,
@@ -134,6 +129,11 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
     {
       provide: PASSWORD_RESET_STORE,
       useExisting: RedisPasswordResetStore,
+    },
+    RedisErasureActionTokenStore,
+    {
+      provide: ERASURE_ACTION_TOKEN_STORE,
+      useExisting: RedisErasureActionTokenStore,
     },
     RedisOAuthStateStore,
     {
@@ -243,6 +243,8 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
         passwordHasher: IPasswordHasher,
         tokenService: ITokenService,
         authSessionStore: IAuthSessionStore,
+        otpService: IOtpService,
+        erasureActionTokenStore: IErasureActionTokenStore,
         logger: IAppLogger,
       ) =>
         new LoginUseCase(
@@ -250,6 +252,8 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
           passwordHasher,
           tokenService,
           authSessionStore,
+          otpService,
+          erasureActionTokenStore,
           logger,
         ),
       inject: [
@@ -257,6 +261,8 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
         PASSWORD_HASHER,
         TOKEN_SERVICE,
         AUTH_SESSION_STORE,
+        OTP_SERVICE,
+        ERASURE_ACTION_TOKEN_STORE,
         APP_LOGGER,
       ],
     },
@@ -453,6 +459,11 @@ import { JwtAuthGuard } from "../../presentation/http/guards/jwt-auth.guard";
     ResetPasswordUseCase,
     InitiateGoogleAuthUseCase,
     HandleGoogleCallbackUseCase,
+    AUTH_SESSION_STORE,
+    OTP_SERVICE,
+    TOKEN_SERVICE,
+    ERASURE_ACTION_TOKEN_STORE,
+    RedisErasureActionTokenStore,
     JwtAuthGuard,
     PassportModule,
   ],

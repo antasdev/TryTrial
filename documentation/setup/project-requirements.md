@@ -239,7 +239,7 @@ TryTrial separates platform-level account roles (`User.role`) from club-level me
 - Temporary 6-digit OTP values must be stored in Redis as HMAC-SHA256 hashes (`otp_hash`) with a 10-minute TTL, max 5 verification attempts, 60-second resend cooldown, and 5/hour resend cap, never in plain text and never in PostgreSQL.
 - Authentication must use 15-minute in-memory JWT access tokens and 7-day rotating `HttpOnly; Secure; SameSite=Lax` cookie refresh tokens stored hashed in Redis with reuse detection and double-submit CSRF protection.
 - Protected APIs must enforce authentication, immediate suspension/deactivation revocation, platform role checks, club membership-based authorization and directional `UserBlock` checks in the backend (never relying solely on frontend hiding).
-- Manager application proof documents must be stored in a private bucket behind an application-level S3-compatible storage interface (**MinIO** for local development, **AWS S3** for staging and production), with only the object key stored in PostgreSQL and short-lived presigned GET URLs issued exclusively to the applicant and `ADMIN` users; uploads must validate MIME types, magic bytes, and size limits (5 MB images, 10 MB proof documents).
+- Manager application proof documents must be stored in a private bucket behind an application-level AWS S3 storage interface (using separate AWS S3 buckets for development, staging, and production), with only the object key stored in PostgreSQL and short-lived presigned GET URLs issued exclusively to the applicant and `ADMIN` users; uploads must validate MIME types, magic bytes, image dimensions, and size limits (5 MB images, 10 MB proof documents).
 - Input data must be validated.
 - Sensitive information (passwords, OTPs, tokens, presigned URLs, secrets) must not be exposed in application logs or error responses.
 
@@ -364,7 +364,7 @@ The backend shall separate responsibilities into:
 
 ## 11. Pre-Production Policy Verification
 
-All six core Week 1 design decisions, account verification status rules, club identity reservation, and object-storage provider choices (**MinIO** locally; **AWS S3** in staging and production) have been resolved and documented. Before production launch, confirm the following proposed operational defaults against applicable legal and business requirements:
+All six core Week 1 design decisions, account verification status rules, club identity reservation, and object-storage provider choices (**AWS S3** with separate development, staging, and production buckets) have been resolved and documented. Before production launch, confirm the following proposed operational defaults against applicable legal and business requirements:
 
 - **90-day** post-resolution object-storage deletion window for `ManagerApplication` proof documents (subject to active dispute/legal hold exceptions).
 - **30-day** grace period for user-requested account erasure prior to PII anonymization/erasure.

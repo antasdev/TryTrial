@@ -176,7 +176,7 @@ Defined and documented in [backend/.env.example](file:///d:/workspace/trytrial/b
 | Auth & Crypto | `JWT_ACCESS_SECRET`, `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_SECRET`, `JWT_REFRESH_EXPIRES_IN`, `OTP_HMAC_SECRET` | `JwtAuthTokenService` requires 32+ character distinct access/refresh secrets; `CryptoOtpService` requires a 64-char hex `OTP_HMAC_SECRET`. |
 | Cookies & CORS | `COOKIE_SECURE`, `COOKIE_DOMAIN` | `AuthController` defaults `secure` cookies to `true` when `NODE_ENV=production` unless `COOKIE_SECURE=false` is explicitly set. |
 | Google OAuth | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL` | `GOOGLE_CALLBACK_URL` must match an Authorized redirect URI in Google Cloud Console. |
-| Object Storage | `STORAGE_ENDPOINT`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `STORAGE_PUBLIC_BUCKET`, `STORAGE_PRIVATE_BUCKET` | MinIO locally or AWS S3 in staging/production (Week 2+ storage integration). |
+| Object Storage | `STORAGE_REGION`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `STORAGE_PUBLIC_BUCKET`, `STORAGE_PRIVATE_BUCKET`, `STORAGE_PUBLIC_BASE_URL`, `UPLOAD_TOKEN_SECRET` | AWS S3 in both development and production (separate buckets per environment; private bucket hosts staging uploads & private documents). |
 | Email (SMTP) | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | Brevo SMTP relay via Nodemailer. |
 
 ### Frontend Environment Variables
@@ -409,4 +409,4 @@ The following are **not yet implemented** in the current repository and would be
 - **No Dockerfile-embedded `HEALTHCHECK`:** Healthcheck orchestration is configured in [compose.yaml](file:///d:/workspace/trytrial/compose.yaml) for the backend service rather than inside the `Dockerfile`s themselves.
 - **No automated migration step on deploy:** `prisma migrate deploy` must be executed separately in CI/CD before starting updated backend containers against production (e.g., AWS RDS).
 - **Static single-upstream `proxy_pass`:** `proxy_pass http://backend:3000;` targets a single Compose `backend` service instance; multi-instance production load balancing would require an ingress load balancer or upstream configuration.
-- **Object storage & observability pipelines:** Week 2+ S3/MinIO object storage and Prometheus/Grafana/Loki log shipping from [deployment-guide.md](file:///d:/workspace/trytrial/documentation/deployment/deployment-guide.md) are not wired into the current Docker setup.
+- **Observability pipelines:** Prometheus/Grafana/Loki log shipping from [deployment-guide.md](file:///d:/workspace/trytrial/documentation/deployment/deployment-guide.md) is not wired into the current Docker setup.

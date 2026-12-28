@@ -6,8 +6,15 @@ import {
 import { AccountStatus } from "../../domain/enums/account-status.enum";
 import { UserRole } from "../../domain/enums/user-role.enum";
 import {
+  AccessTokenUnauthorizedException,
+  AccountErasurePendingException,
+  AccountInactiveException,
+  AccountNotVerifiedException,
+  AccountSuspendedException,
   EmailAlreadyRegisteredException,
+  ErasureCancellationExpiredException,
   UsernameTakenException,
+  VerificationTokenInvalidException,
 } from "../../domain/exceptions/domain.exception";
 import { PrismaService } from "../database/prisma/prisma.service";
 import { PrismaUserRepository } from "./prisma-user.repository";
@@ -729,5 +736,768 @@ describe("PrismaUserRepository", () => {
     await expect(
       repo.updatePasswordHash("user-uuid-suspended", "$argon2id$newhash"),
     ).resolves.toBe(false);
+  });
+
+  it("finds own UserProfile by userId with explicit select excluding user table secrets and preserves nullable fields and dateOfBirth", async () => {
+    const createdAt = new Date("2026-12-10T08:00:00.000Z");
+    const updatedAt = new Date("2026-12-14T09:30:00.000Z");
+    const dateOfBirth = new Date("2001-05-14T00:00:00.000Z");
+    const lastSeenAt = new Date("2026-12-14T09:20:00.000Z");
+
+    const userProfileFindUnique = jest
+      .fn<
+        Promise<Record<string, unknown> | null>,
+        [{ where: { userId: string }; select: Record<string, unknown> }]
+      >()
+      .mockResolvedValueOnce({
+        id: "profile-uuid-1",
+        userId: "user-uuid-22",
+        userName: "rahul_kerala",
+        displayName: "Rahul Menon",
+        phoneNo: "+919876543210",
+        dateOfBirth,
+        profileImage: "https://cdn.trytrial.app/avatars/rahul.png",
+        bio: "Midfielder",
+        location: "Kochi, Kerala",
+        showOnlineStatus: true,
+        lastSeenAt,
+        createdAt,
+        updatedAt,
+      })
+      .mockResolvedValueOnce({
+        id: "profile-uuid-2",
+        userId: "user-uuid-23",
+        userName: "minimal_user",
+        displayName: "Minimal User",
+        phoneNo: null,
+        dateOfBirth: null,
+        profileImage: null,
+        bio: null,
+        location: null,
+        showOnlineStatus: false,
+        lastSeenAt: null,
+        createdAt,
+        updatedAt,
+      })
+      .mockResolvedValueOnce(null);
+
+    const prismaMock = {
+      userProfile: {
+        findUnique: userProfileFindUnique,
+      },
+    } as unknown as PrismaService;
+
+    const repo = new PrismaUserRepository(prismaMock);
+
+    const populated = await repo.findOwnProfileByUserId("user-uuid-22");
+    expect(userProfileFindUnique).toHaveBeenCalledWith({
+      where: { userId: "user-uuid-22" },
+      select: {
+        id: true,
+        userId: true,
+        userName: true,
+        displayName: true,
+        phoneNo: true,
+        dateOfBirth: true,
+        profileImage: true,
+        bio: true,
+        location: true,
+        showOnlineStatus: true,
+        lastSeenAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    const firstCallArg = userProfileFindUnique.mock.calls[0]?.[0];
+    const selectArg = firstCallArg?.select;
+    expect(selectArg).not.toHaveProperty("user");
+    expect(selectArg).not.toHaveProperty("passwordHash");
+    expect(selectArg).not.toHaveProperty("blockedBy");
+
+    expect(populated).toEqual({
+      id: "profile-uuid-1",
+      userId: "user-uuid-22",
+      userName: "rahul_kerala",
+      displayName: "Rahul Menon",
+      phoneNo: "+919876543210",
+      dateOfBirth,
+      profileImage: "https://cdn.trytrial.app/avatars/rahul.png",
+      bio: "Midfielder",
+      location: "Kochi, Kerala",
+      showOnlineStatus: true,
+      lastSeenAt,
+      createdAt,
+      updatedAt,
+    });
+
+    const nullableProfile = await repo.findOwnProfileByUserId("user-uuid-23");
+    expect(nullableProfile).toEqual({
+      id: "profile-uuid-2",
+      userId: "user-uuid-23",
+      userName: "minimal_user",
+      displayName: "Minimal User",
+      phoneNo: null,
+      dateOfBirth: null,
+      profileImage: null,
+      bio: null,
+      location: null,
+      showOnlineStatus: false,
+      lastSeenAt: null,
+      createdAt,
+      updatedAt,
+    });
+
+    await expect(
+      repo.findOwnProfileByUserId("missing-user-id"),
+    ).resolves.toBeNull();
+  });
+
+  it("updates only supplied profile fields, preserves UTC date-only values, clears nulls, and translates P2025/P2002", async () => {
+    const createdAt = new Date("2026-12-10T08:00:00.000Z");
+    const updatedAt = new Date("2026-12-22T09:00:00.000Z");
+    const dob = new Date("2001-05-14T00:00:00.000Z");
+
+    const userProfileUpdate = jest
+      .fn<
+        Promise<Record<string, unknown>>,
+        [
+          {
+            where: { userId: string };
+            data: Record<string, unknown>;
+            select: Record<string, unknown>;
+          },
+        ]
+      >()
+      .mockResolvedValueOnce({
+        id: "profile-uuid-1",
+        userId: "user-uuid-24",
+        userName: "rahul_new",
+        displayName: "Rahul Menon",
+        phoneNo: null,
+        dateOfBirth: dob,
+        profileImage: null,
+        bio: "Forward",
+        location: "Kochi",
+        showOnlineStatus: false,
+        lastSeenAt: null,
+        createdAt,
+        updatedAt,
+      })
+      .mockResolvedValueOnce({
+        id: "profile-uuid-1",
+        userId: "user-uuid-24",
+        userName: "rahul_new",
+        displayName: "Rahul Menon",
+        phoneNo: null,
+        dateOfBirth: null,
+        profileImage: null,
+        bio: null,
+        location: null,
+        showOnlineStatus: false,
+        lastSeenAt: null,
+        createdAt,
+        updatedAt,
+      })
+      .mockRejectedValueOnce(makeKnownRequestError({ modelName: "UserProfile" }, "P2025"))
+      .mockRejectedValueOnce(
+        makeNeonP2002Error(["user_name"], "user_profile"),
+      );
+
+    const prismaMock = {
+      userProfile: {
+        update: userProfileUpdate,
+      },
+    } as unknown as PrismaService;
+
+    const repo = new PrismaUserRepository(prismaMock);
+
+    const partialResult = await repo.updateOwnProfileByUserId("user-uuid-24", {
+      userName: "rahul_new",
+      dateOfBirth: new Date("2001-05-14T18:30:00.000Z"),
+      bio: "Forward",
+    });
+
+    const firstCall = userProfileUpdate.mock.calls[0]?.[0];
+    expect(firstCall?.where).toEqual({ userId: "user-uuid-24" });
+    expect(firstCall?.data).toEqual({
+      userName: "rahul_new",
+      dateOfBirth: dob,
+      bio: "Forward",
+    });
+    expect("displayName" in (firstCall?.data ?? {})).toBe(false);
+    expect("phoneNo" in (firstCall?.data ?? {})).toBe(false);
+    expect(firstCall?.select).not.toHaveProperty("user");
+    expect(firstCall?.select).not.toHaveProperty("passwordHash");
+    expect(firstCall?.select).not.toHaveProperty("blockedBy");
+    expect(partialResult?.dateOfBirth).toEqual(dob);
+
+    await repo.updateOwnProfileByUserId("user-uuid-24", {
+      phoneNo: null,
+      dateOfBirth: null,
+      bio: null,
+      location: null,
+    });
+    expect(userProfileUpdate.mock.calls[1]?.[0].data).toEqual({
+      phoneNo: null,
+      dateOfBirth: null,
+      bio: null,
+      location: null,
+    });
+
+    await expect(
+      repo.updateOwnProfileByUserId("missing-user-id", { bio: "Hello" }),
+    ).resolves.toBeNull();
+
+    await expect(
+      repo.updateOwnProfileByUserId("user-uuid-24", { userName: "taken_name" }),
+    ).rejects.toBeInstanceOf(UsernameTakenException);
+  });
+
+  describe("deactivateOwnAccount", () => {
+    it("transitions verified ACTIVE user to INACTIVE inside a transaction while preserving audit timestamps", async () => {
+      const txQueryRaw = jest.fn().mockResolvedValue([
+        {
+          status: PrismaAccountStatus.ACTIVE,
+          email_verified_at: new Date("2026-12-10T08:00:00.000Z"),
+          erasure_requested_at: null,
+          erasure_scheduled_at: null,
+          erasure_completed_at: null,
+        },
+      ]);
+      const txUserUpdate = jest.fn().mockResolvedValue({
+        id: "user-uuid-deact",
+        status: PrismaAccountStatus.INACTIVE,
+      });
+
+      const prismaMock = {
+        $transaction: jest.fn(
+          async (
+            cb: (tx: {
+              $queryRaw: typeof txQueryRaw;
+              user: { update: typeof txUserUpdate };
+            }) => Promise<unknown>,
+          ) => cb({ $queryRaw: txQueryRaw, user: { update: txUserUpdate } }),
+        ),
+      } as unknown as PrismaService;
+
+      const repo = new PrismaUserRepository(prismaMock);
+      const outcome = await repo.deactivateOwnAccount("user-uuid-deact");
+
+      expect(outcome).toEqual({
+        userId: "user-uuid-deact",
+        status: AccountStatus.INACTIVE,
+      });
+      expect(txQueryRaw).toHaveBeenCalledTimes(1);
+      expect(txUserUpdate).toHaveBeenCalledWith({
+        where: { id: "user-uuid-deact" },
+        data: { status: PrismaAccountStatus.INACTIVE },
+        select: { id: true, status: true },
+      });
+    });
+
+    it("rejects blocked, inactive, pending-erasure, pending-verification, and missing users without updating", async () => {
+      const verifiedAt = new Date("2026-12-10T08:00:00.000Z");
+      const futureScheduled = new Date(Date.now() + 86_400_000);
+      const requestedAt = new Date(Date.now() - 3_600_000);
+
+      const snapshots: Array<Array<Record<string, unknown>>> = [
+        [
+          {
+            status: PrismaAccountStatus.BLOCKED,
+            email_verified_at: verifiedAt,
+            erasure_requested_at: null,
+            erasure_scheduled_at: null,
+            erasure_completed_at: null,
+          },
+        ],
+        [
+          {
+            status: PrismaAccountStatus.INACTIVE,
+            email_verified_at: verifiedAt,
+            erasure_requested_at: null,
+            erasure_scheduled_at: null,
+            erasure_completed_at: null,
+          },
+        ],
+        [
+          {
+            status: PrismaAccountStatus.INACTIVE,
+            email_verified_at: verifiedAt,
+            erasure_requested_at: requestedAt,
+            erasure_scheduled_at: futureScheduled,
+            erasure_completed_at: null,
+          },
+        ],
+        [
+          {
+            status: PrismaAccountStatus.PENDING_VERIFICATION,
+            email_verified_at: null,
+            erasure_requested_at: null,
+            erasure_scheduled_at: null,
+            erasure_completed_at: null,
+          },
+        ],
+        [],
+      ];
+
+      const txUserUpdate = jest.fn();
+      const txQueryRaw = jest.fn().mockImplementation(() => {
+        return Promise.resolve(snapshots.shift() ?? []);
+      });
+
+      const prismaMock = {
+        $transaction: jest.fn(
+          async (
+            cb: (tx: {
+              $queryRaw: typeof txQueryRaw;
+              user: { update: typeof txUserUpdate };
+            }) => Promise<unknown>,
+          ) => cb({ $queryRaw: txQueryRaw, user: { update: txUserUpdate } }),
+        ),
+      } as unknown as PrismaService;
+
+      const repo = new PrismaUserRepository(prismaMock);
+
+      await expect(repo.deactivateOwnAccount("u1")).rejects.toBeInstanceOf(
+        AccountSuspendedException,
+      );
+      await expect(repo.deactivateOwnAccount("u2")).rejects.toBeInstanceOf(
+        AccountInactiveException,
+      );
+      await expect(repo.deactivateOwnAccount("u3")).rejects.toBeInstanceOf(
+        AccountErasurePendingException,
+      );
+      await expect(repo.deactivateOwnAccount("u4")).rejects.toBeInstanceOf(
+        AccountNotVerifiedException,
+      );
+      await expect(repo.deactivateOwnAccount("u5")).rejects.toBeInstanceOf(
+        AccessTokenUnauthorizedException,
+      );
+      expect(txUserUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("requestAccountErasure", () => {
+    it("transitions verified ACTIVE user to INACTIVE with 30-day erasure schedule inside a transaction", async () => {
+      const requestedAt = new Date("2026-12-07T18:00:00.000Z");
+      const scheduledAt = new Date("2027-01-06T18:00:00.000Z");
+      const txQueryRaw = jest.fn().mockResolvedValue([
+        {
+          status: PrismaAccountStatus.ACTIVE,
+          email_verified_at: new Date("2026-12-01T08:00:00.000Z"),
+          erasure_requested_at: null,
+          erasure_scheduled_at: null,
+          erasure_completed_at: null,
+        },
+      ]);
+      const txUserUpdate = jest.fn().mockResolvedValue({
+        id: "user-uuid-erase",
+        status: PrismaAccountStatus.INACTIVE,
+        erasureRequestedAt: requestedAt,
+        erasureScheduledAt: scheduledAt,
+      });
+
+      const prismaMock = {
+        $transaction: jest.fn(
+          async (
+            cb: (tx: {
+              $queryRaw: typeof txQueryRaw;
+              user: { update: typeof txUserUpdate };
+            }) => Promise<unknown>,
+          ) => cb({ $queryRaw: txQueryRaw, user: { update: txUserUpdate } }),
+        ),
+      } as unknown as PrismaService;
+
+      const repo = new PrismaUserRepository(prismaMock);
+      const outcome = await repo.requestAccountErasure({
+        userId: "user-uuid-erase",
+        requestedAt,
+        scheduledAt,
+      });
+
+      expect(outcome).toEqual({
+        userId: "user-uuid-erase",
+        status: AccountStatus.INACTIVE,
+        erasureRequestedAt: requestedAt,
+        erasureScheduledAt: scheduledAt,
+      });
+      expect(txUserUpdate).toHaveBeenCalledWith({
+        where: { id: "user-uuid-erase" },
+        data: {
+          status: PrismaAccountStatus.INACTIVE,
+          erasureRequestedAt: requestedAt,
+          erasureScheduledAt: scheduledAt,
+          erasureCancelledAt: null,
+        },
+        select: {
+          id: true,
+          status: true,
+          erasureRequestedAt: true,
+          erasureScheduledAt: true,
+        },
+      });
+    });
+
+    it("rejects blocked, inactive, duplicate pending-erasure, unverified, and missing users", async () => {
+      const requestedAt = new Date("2026-12-20T00:00:00.000Z");
+      const scheduledAt = new Date("2027-01-19T00:00:00.000Z");
+      const snapshots: Array<Array<Record<string, unknown>>> = [
+        [
+          {
+            status: PrismaAccountStatus.BLOCKED,
+            email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+            erasure_requested_at: null,
+            erasure_scheduled_at: null,
+            erasure_completed_at: null,
+          },
+        ],
+        [
+          {
+            status: PrismaAccountStatus.INACTIVE,
+            email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+            erasure_requested_at: null,
+            erasure_scheduled_at: null,
+            erasure_completed_at: null,
+          },
+        ],
+        [
+          {
+            status: PrismaAccountStatus.INACTIVE,
+            email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+            erasure_requested_at: new Date("2026-12-19T00:00:00.000Z"),
+            erasure_scheduled_at: new Date("2027-01-18T00:00:00.000Z"),
+            erasure_completed_at: null,
+          },
+        ],
+        [
+          {
+            status: PrismaAccountStatus.PENDING_VERIFICATION,
+            email_verified_at: null,
+            erasure_requested_at: null,
+            erasure_scheduled_at: null,
+            erasure_completed_at: null,
+          },
+        ],
+        [],
+      ];
+
+      const txUserUpdate = jest.fn();
+      const txQueryRaw = jest.fn().mockImplementation(() => {
+        return Promise.resolve(snapshots.shift() ?? []);
+      });
+
+      const prismaMock = {
+        $transaction: jest.fn(
+          async (
+            cb: (tx: {
+              $queryRaw: typeof txQueryRaw;
+              user: { update: typeof txUserUpdate };
+            }) => Promise<unknown>,
+          ) => cb({ $queryRaw: txQueryRaw, user: { update: txUserUpdate } }),
+        ),
+      } as unknown as PrismaService;
+
+      const repo = new PrismaUserRepository(prismaMock);
+
+      await expect(
+        repo.requestAccountErasure({ userId: "u1", requestedAt, scheduledAt }),
+      ).rejects.toBeInstanceOf(AccountSuspendedException);
+      await expect(
+        repo.requestAccountErasure({ userId: "u2", requestedAt, scheduledAt }),
+      ).rejects.toBeInstanceOf(AccountInactiveException);
+      await expect(
+        repo.requestAccountErasure({ userId: "u3", requestedAt, scheduledAt }),
+      ).rejects.toBeInstanceOf(AccountErasurePendingException);
+      await expect(
+        repo.requestAccountErasure({ userId: "u4", requestedAt, scheduledAt }),
+      ).rejects.toBeInstanceOf(AccountNotVerifiedException);
+      await expect(
+        repo.requestAccountErasure({ userId: "u5", requestedAt, scheduledAt }),
+      ).rejects.toBeInstanceOf(AccessTokenUnauthorizedException);
+      expect(txUserUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("findErasureStatusByUserId", () => {
+    it("selects only non-sensitive erasure timestamps from PostgreSQL and returns null when missing", async () => {
+      const requestedAt = new Date("2026-12-07T18:00:00.000Z");
+      const scheduledAt = new Date("2027-01-06T18:00:00.000Z");
+      const userFindUnique = jest
+        .fn()
+        .mockResolvedValueOnce({
+          erasureRequestedAt: requestedAt,
+          erasureScheduledAt: scheduledAt,
+          erasureCancelledAt: null,
+          erasureCompletedAt: null,
+        })
+        .mockResolvedValueOnce(null);
+
+      const prismaMock = {
+        user: {
+          findUnique: userFindUnique,
+        },
+      } as unknown as PrismaService;
+
+      const repo = new PrismaUserRepository(prismaMock);
+      const found = await repo.findErasureStatusByUserId("user-uuid-status");
+
+      expect(found).toEqual({
+        erasureRequestedAt: requestedAt,
+        erasureScheduledAt: scheduledAt,
+        erasureCancelledAt: null,
+        erasureCompletedAt: null,
+      });
+
+      expect(userFindUnique).toHaveBeenNthCalledWith(1, {
+        where: { id: "user-uuid-status" },
+        select: {
+          erasureRequestedAt: true,
+          erasureScheduledAt: true,
+          erasureCancelledAt: true,
+          erasureCompletedAt: true,
+        },
+      });
+
+      await expect(
+        repo.findErasureStatusByUserId("missing-user-id"),
+      ).resolves.toBeNull();
+    });
+  });
+
+  describe("cancelAccountErasure", () => {
+    it("restores ACTIVE status for verified pending erasure, clears erasureScheduledAt, and preserves BLOCKED status", async () => {
+      const requestedAt = new Date("2026-12-07T18:00:00.000Z");
+      const scheduledAt = new Date("2027-01-06T18:00:00.000Z");
+      const cancelledAt = new Date("2026-12-28T10:00:00.000Z");
+
+      const txQueryRaw = jest
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            status: PrismaAccountStatus.INACTIVE,
+            email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+            blocked_at: null,
+            erasure_requested_at: requestedAt,
+            erasure_scheduled_at: scheduledAt,
+            erasure_cancelled_at: null,
+            erasure_completed_at: null,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            status: PrismaAccountStatus.BLOCKED,
+            email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+            blocked_at: new Date("2026-12-12T00:00:00.000Z"),
+            erasure_requested_at: requestedAt,
+            erasure_scheduled_at: scheduledAt,
+            erasure_cancelled_at: null,
+            erasure_completed_at: null,
+          },
+        ]);
+
+      const txUserUpdate = jest
+        .fn()
+        .mockResolvedValueOnce({
+          id: "u-active",
+          status: PrismaAccountStatus.ACTIVE,
+          erasureCancelledAt: cancelledAt,
+        })
+        .mockResolvedValueOnce({
+          id: "u-blocked",
+          status: PrismaAccountStatus.BLOCKED,
+          erasureCancelledAt: cancelledAt,
+        });
+
+      const prismaMock = {
+        $transaction: jest.fn(
+          async (
+            cb: (tx: {
+              $queryRaw: typeof txQueryRaw;
+              user: { update: typeof txUserUpdate };
+            }) => Promise<unknown>,
+          ) => cb({ $queryRaw: txQueryRaw, user: { update: txUserUpdate } }),
+        ),
+      } as unknown as PrismaService;
+
+      const repo = new PrismaUserRepository(prismaMock);
+
+      await expect(
+        repo.cancelAccountErasure({ userId: "u-active", cancelledAt }),
+      ).resolves.toEqual({
+        userId: "u-active",
+        accountStatus: AccountStatus.ACTIVE,
+        erasureCancelledAt: cancelledAt,
+      });
+
+      expect(txUserUpdate).toHaveBeenNthCalledWith(1, {
+        where: { id: "u-active" },
+        data: {
+          status: PrismaAccountStatus.ACTIVE,
+          erasureCancelledAt: cancelledAt,
+          erasureScheduledAt: null,
+        },
+        select: {
+          id: true,
+          status: true,
+          erasureCancelledAt: true,
+        },
+      });
+
+      await expect(
+        repo.cancelAccountErasure({ userId: "u-blocked", cancelledAt }),
+      ).resolves.toEqual({
+        userId: "u-blocked",
+        accountStatus: AccountStatus.BLOCKED,
+        erasureCancelledAt: cancelledAt,
+      });
+
+      expect(txUserUpdate).toHaveBeenNthCalledWith(2, {
+        where: { id: "u-blocked" },
+        data: {
+          status: PrismaAccountStatus.BLOCKED,
+          erasureCancelledAt: cancelledAt,
+          erasureScheduledAt: null,
+        },
+        select: {
+          id: true,
+          status: true,
+          erasureCancelledAt: true,
+        },
+      });
+    });
+
+    it("rejects missing user, expired grace period, completed erasure, or already cancelled erasure", async () => {
+      const requestedAt = new Date("2026-12-07T18:00:00.000Z");
+      const futureScheduled = new Date("2027-01-06T18:00:00.000Z");
+      const pastScheduled = new Date("2026-12-27T18:00:00.000Z");
+      const cancelledAt = new Date("2026-12-28T10:00:00.000Z");
+
+      const snapshots: Array<Array<Record<string, unknown>>> = [
+        [
+          {
+            status: PrismaAccountStatus.INACTIVE,
+            email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+            blocked_at: null,
+            erasure_requested_at: requestedAt,
+            erasure_scheduled_at: pastScheduled,
+            erasure_cancelled_at: null,
+            erasure_completed_at: null,
+          },
+        ],
+        [
+          {
+            status: PrismaAccountStatus.INACTIVE,
+            email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+            blocked_at: null,
+            erasure_requested_at: requestedAt,
+            erasure_scheduled_at: futureScheduled,
+            erasure_cancelled_at: null,
+            erasure_completed_at: new Date("2026-12-20T00:00:00.000Z"),
+          },
+        ],
+        [
+          {
+            status: PrismaAccountStatus.ACTIVE,
+            email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+            blocked_at: null,
+            erasure_requested_at: requestedAt,
+            erasure_scheduled_at: null,
+            erasure_cancelled_at: new Date("2026-12-10T00:00:00.000Z"),
+            erasure_completed_at: null,
+          },
+        ],
+        [],
+      ];
+
+      const txUserUpdate = jest.fn();
+      const txQueryRaw = jest.fn().mockImplementation(() => {
+        return Promise.resolve(snapshots.shift() ?? []);
+      });
+
+      const prismaMock = {
+        $transaction: jest.fn(
+          async (
+            cb: (tx: {
+              $queryRaw: typeof txQueryRaw;
+              user: { update: typeof txUserUpdate };
+            }) => Promise<unknown>,
+          ) => cb({ $queryRaw: txQueryRaw, user: { update: txUserUpdate } }),
+        ),
+      } as unknown as PrismaService;
+
+      const repo = new PrismaUserRepository(prismaMock);
+
+      await expect(
+        repo.cancelAccountErasure({ userId: "u1", cancelledAt }),
+      ).rejects.toBeInstanceOf(ErasureCancellationExpiredException);
+      await expect(
+        repo.cancelAccountErasure({ userId: "u2", cancelledAt }),
+      ).rejects.toBeInstanceOf(ErasureCancellationExpiredException);
+      await expect(
+        repo.cancelAccountErasure({ userId: "u3", cancelledAt }),
+      ).rejects.toBeInstanceOf(ErasureCancellationExpiredException);
+      await expect(
+        repo.cancelAccountErasure({ userId: "u4", cancelledAt }),
+      ).rejects.toBeInstanceOf(VerificationTokenInvalidException);
+      expect(txUserUpdate).not.toHaveBeenCalled();
+    });
+
+    it("enforces bounded tx options, sets PG-level timeouts, and rolls back cleanly when confirmReservation returns false", async () => {
+      const requestedAt = new Date("2026-12-07T18:00:00.000Z");
+      const futureScheduled = new Date("2027-01-06T18:00:00.000Z");
+      const cancelledAt = new Date("2026-12-28T10:00:00.000Z");
+
+      const txExecuteRaw = jest.fn().mockResolvedValue(1);
+      const txUserUpdate = jest.fn();
+      const txQueryRaw = jest.fn().mockResolvedValue([
+        {
+          status: PrismaAccountStatus.INACTIVE,
+          email_verified_at: new Date("2026-12-01T00:00:00.000Z"),
+          blocked_at: null,
+          erasure_requested_at: requestedAt,
+          erasure_scheduled_at: futureScheduled,
+          erasure_cancelled_at: null,
+          erasure_completed_at: null,
+        },
+      ]);
+
+      const txSpy = jest.fn(
+        async (
+          cb: (tx: {
+            $executeRaw: typeof txExecuteRaw;
+            $queryRaw: typeof txQueryRaw;
+            user: { update: typeof txUserUpdate };
+          }) => Promise<unknown>,
+        ) =>
+          cb({
+            $executeRaw: txExecuteRaw,
+            $queryRaw: txQueryRaw,
+            user: { update: txUserUpdate },
+          }),
+      );
+
+      const prismaMock = {
+        $transaction: txSpy,
+      } as unknown as PrismaService;
+
+      const repo = new PrismaUserRepository(prismaMock);
+      const confirmReservation = jest.fn().mockResolvedValue(false);
+
+      await expect(
+        repo.cancelAccountErasure({
+          userId: "u-lost-lease",
+          cancelledAt,
+          confirmReservation,
+        }),
+      ).rejects.toBeInstanceOf(VerificationTokenInvalidException);
+
+      expect(txExecuteRaw).toHaveBeenCalledTimes(1);
+      expect(confirmReservation).toHaveBeenCalledTimes(1);
+      expect(txUserUpdate).not.toHaveBeenCalled();
+      expect(txSpy).toHaveBeenCalledWith(expect.any(Function), {
+        maxWait: 5_000,
+        timeout: 10_000,
+      });
+    });
   });
 });

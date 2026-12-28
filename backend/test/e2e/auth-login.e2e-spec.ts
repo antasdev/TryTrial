@@ -1,12 +1,14 @@
 import { INestApplication } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import request from "supertest";
 import { App } from "supertest/types";
+import { ERASURE_ACTION_TOKEN_TTL_SECONDS } from "../../src/application/interfaces/erasure-action-token-store.interface";
 import { AccountStatus } from "../../src/domain/enums/account-status.enum";
 import { UserRole } from "../../src/domain/enums/user-role.enum";
 import type { FakeEmailSender } from "../fakes/fake-email.sender";
 import type { InMemoryAuthSessionStore } from "../fakes/in-memory-auth-session.store";
+import type { InMemoryErasureActionTokenStore } from "../fakes/in-memory-erasure-action-token.store";
 import type { InMemoryUserRepository } from "../fakes/in-memory-user.repository";
 import {
   registerSampleUser,
@@ -54,6 +56,7 @@ describe("POST /api/v1/auth/login (e2e)", () => {
   let app: INestApplication<App>;
   let userRepository: InMemoryUserRepository;
   let authSessionStore: InMemoryAuthSessionStore;
+  let erasureActionTokenStore: InMemoryErasureActionTokenStore;
   let emailSender: FakeEmailSender;
 
   beforeEach(async () => {
@@ -61,6 +64,7 @@ describe("POST /api/v1/auth/login (e2e)", () => {
     app = ctx.app;
     userRepository = ctx.userRepository;
     authSessionStore = ctx.authSessionStore;
+    erasureActionTokenStore = ctx.erasureActionTokenStore;
     emailSender = ctx.emailSender;
   });
 
@@ -259,6 +263,18 @@ describe("POST /api/v1/auth/login (e2e)", () => {
       inactive.erasureCompletedAt = null;
     }
 
+    const wrongPendingPassRes = await request(app.getHttpServer())
+      .post("/api/v1/auth/login")
+      .send({
+        email: "inactive@example.com",
+        password: "WrongPassword!999",
+      })
+      .expect(401);
+    expect((wrongPendingPassRes.body as ErrorResponseBody).error.code).toBe(
+      "INVALID_CREDENTIALS",
+    );
+    expect(erasureActionTokenStore.tokensByHash.size).toBe(0);
+
     const erasureRes = await request(app.getHttpServer())
       .post("/api/v1/auth/login")
       .send({
@@ -268,11 +284,116 @@ describe("POST /api/v1/auth/login (e2e)", () => {
       .expect(403);
     const erasureBody = erasureRes.body as ErrorResponseBody;
     expect(erasureBody.error.code).toBe("ACCOUNT_ERASURE_PENDING");
+    const issuedActionToken = erasureBody.error.details
+      ?.erasureActionToken as string;
+    expect(typeof issuedActionToken).toBe("string");
+    expect(issuedActionToken.length).toBeGreaterThan(20);
     expect(erasureBody.error.details).toEqual({
       erasureRequestedAt: requestedAt.toISOString(),
       erasureScheduledAt: scheduledAt.toISOString(),
+      erasureActionToken: issuedActionToken,
     });
     expect(erasureRes.headers["set-cookie"]).toBeUndefined();
+    expect(erasureActionTokenStore.tokensByHash.has(issuedActionToken)).toBe(
+      false,
+    );
+    const expectedTokenHash = createHash("sha256")
+      .update(issuedActionToken)
+      .digest("hex");
+    const storedTokenRecord =
+      erasureActionTokenStore.tokensByHash.get(expectedTokenHash);
+    expect(storedTokenRecord).toBeDefined();
+    expect(storedTokenRecord?.userId).toBe(inactive!.id);
+    expect(typeof storedTokenRecord?.issuedAtMs).toBe("number");
+    expect(typeof storedTokenRecord?.expiresAtMs).toBe("number");
+    expect(erasureActionTokenStore.createToken).toHaveBeenCalledWith({
+      userId: inactive!.id,
+      tokenHash: expectedTokenHash,
+      ttlSeconds: ERASURE_ACTION_TOKEN_TTL_SECONDS,
+    });
+
+    const statusRes = await request(app.getHttpServer())
+      .post("/api/v1/users/me/erasure-request/status")
+      .send({ erasureActionToken: issuedActionToken })
+      .expect(200);
+    const statusBody = statusRes.body as {
+      data: {
+        erasureStatus: string;
+        erasureRequestedAt: string;
+        erasureScheduledAt: string;
+        erasureCancelledAt: string | null;
+        erasureCompletedAt: string | null;
+      };
+    };
+    expect(statusBody.data).toEqual({
+      erasureStatus: "PENDING",
+      erasureRequestedAt: requestedAt.toISOString(),
+      erasureScheduledAt: scheduledAt.toISOString(),
+      erasureCancelledAt: null,
+      erasureCompletedAt: null,
+    });
+
+    const secondErasureRes = await request(app.getHttpServer())
+      .post("/api/v1/auth/login")
+      .send({
+        email: "inactive@example.com",
+        password: "StrongPassword!123",
+      })
+      .expect(403);
+    const secondActionToken = (secondErasureRes.body as ErrorResponseBody)
+      .error.details?.erasureActionToken as string;
+    expect(secondActionToken).toBeTruthy();
+    expect(secondActionToken).not.toBe(issuedActionToken);
+
+    const cancelRes = await request(app.getHttpServer())
+      .post("/api/v1/users/me/erasure-request/cancel")
+      .send({ erasureActionToken: secondActionToken })
+      .expect(200);
+    const cancelBody = cancelRes.body as {
+      data: {
+        erasureStatus: string;
+        accountStatus: AccountStatus;
+      };
+    };
+    expect(cancelBody.data.erasureStatus).toBe("CANCELLED");
+    expect(cancelBody.data.accountStatus).toBe(AccountStatus.ACTIVE);
+
+    const reactivatedLoginRes = await request(app.getHttpServer())
+      .post("/api/v1/auth/login")
+      .send({
+        email: "inactive@example.com",
+        password: "StrongPassword!123",
+      })
+      .expect(200);
+    expect((reactivatedLoginRes.body as LoginSuccessBody).data.accessToken).toBeTruthy();
+  });
+
+  it("returns 500 without returning an unstored erasureActionToken if Redis fails during pending-erasure login", async () => {
+    await registerAndVerifyUser("erasurefail@example.com", "erasure_fail_user");
+    const target = [...userRepository.usersById.values()].find(
+      (u) => u.email === "erasurefail@example.com",
+    );
+    target!.status = AccountStatus.INACTIVE;
+    target!.erasureRequestedAt = new Date(Date.now() - 24 * 3600 * 1000);
+    target!.erasureScheduledAt = new Date(Date.now() + 29 * 24 * 3600 * 1000);
+    target!.erasureCompletedAt = null;
+
+    erasureActionTokenStore.createToken.mockRejectedValueOnce(
+      new Error("Redis unavailable"),
+    );
+
+    const res = await request(app.getHttpServer())
+      .post("/api/v1/auth/login")
+      .send({
+        email: "erasurefail@example.com",
+        password: "StrongPassword!123",
+      })
+      .expect(500);
+
+    const body = res.body as ErrorResponseBody;
+    expect(body.error.code).toBe("INTERNAL_SERVER_ERROR");
+    expect(body.error.details).toBeUndefined();
+    expect(res.headers["set-cookie"]).toBeUndefined();
   });
 
   it("returns 400 VALIDATION_ERROR for malformed email, empty password, or unexpected fields", async () => {

@@ -252,7 +252,7 @@ The following actors interact with the Week 1 modules.
 3. The backend deletes all Redis refresh sessions, sets `auth:revoked_user:<userId>` in Redis for immediate revocation, and issues a short-lived hashed `erasureActionToken` (in Redis) for non-sensitive status/cancellation actions.
 4. During the 30-day grace period, normal login attempts fail (`403 ACCOUNT_ERASURE_PENDING`) while returning non-sensitive erasure status and a fresh scoped `erasureActionToken` to view status or cancel.
 5. **Cancellation (within 30 days):** If the user cancels (`POST /api/v1/users/me/erasure-request/cancel` with valid `erasureActionToken`), the backend records `erasure_cancelled_at = now`, clears `erasure_scheduled_at = NULL`, consumes the token, and restores `User.status = ACTIVE` only if `email_verified_at != NULL` and the account is not administratively `BLOCKED`.
-6. **Completion (after 30 days):** If not cancelled before `erasure_scheduled_at`, the background erasure job anonymizes/erases eligible personal data (`User`, `UserProfile`, `PlayerProfile`, deleting `profile_image` from MinIO/AWS S3), sets `erasure_completed_at = now`, and preserves only documented operational/security/legal exception records (`ClubMembership` history, `ManagerApplication` cooldown/audit records, `ClubManagerTransfer` history, and moderation metadata).
+6. **Completion (after 30 days):** If not cancelled before `erasure_scheduled_at`, the background erasure job anonymizes/erases eligible personal data (`User`, `UserProfile`, `PlayerProfile`, deleting `profile_image` from AWS S3), sets `erasure_completed_at = now`, and preserves only documented operational/security/legal exception records (`ClubMembership` history, `ManagerApplication` cooldown/audit records, `ClubManagerTransfer` history, and moderation metadata).
 
 **Alternative or Failure Flow:**
 
@@ -1114,7 +1114,7 @@ flowchart TD
 
 ## 9. Pre-Production Policy Verification
 
-All six core Week 1 design decisions, account verification rules, club `(name, district)` reservation (`INACTIVE` reserves identity until permanent deletion), and object-storage provider selections (**MinIO** locally; **AWS S3** in staging and production) have been resolved. Prior to production launch, validate the proposed operational retention defaults against applicable legal and business requirements:
+All six core Week 1 design decisions, account verification rules, club `(name, district)` reservation (`INACTIVE` reserves identity until permanent deletion), and object-storage provider selections (**AWS S3** with separate development, staging, and production buckets) have been resolved. Prior to production launch, validate the proposed operational retention defaults against applicable legal and business requirements:
 
 - **90-day** post-resolution deletion of `ManagerApplication` proof files from object storage (absent active dispute/legal hold).
 - **30-day** grace period for user-requested account erasure (login blocked with clear request status during grace period) before anonymizing/erasing eligible personal data while retaining documented operational, security, financial, or legal exception records.

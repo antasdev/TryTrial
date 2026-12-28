@@ -13,6 +13,11 @@ import type {
 } from "../../domain/repositories/user.repository.interface";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
 import type { IAuthSessionStore } from "../interfaces/auth-session-store.interface";
+import {
+  ERASURE_ACTION_TOKEN_TTL_SECONDS,
+  type IErasureActionTokenStore,
+} from "../interfaces/erasure-action-token-store.interface";
+import type { IOtpService } from "../interfaces/otp-service.interface";
 import type { IPasswordHasher } from "../interfaces/password-hasher.interface";
 import type { ITokenService } from "../interfaces/token-service.interface";
 import { LoginUseCase } from "./login.use-case";
@@ -22,6 +27,8 @@ describe("LoginUseCase", () => {
   let passwordHasher: jest.Mocked<Pick<IPasswordHasher, "verify">>;
   let tokenService: jest.Mocked<ITokenService>;
   let authSessionStore: jest.Mocked<IAuthSessionStore>;
+  let otpService: jest.Mocked<IOtpService>;
+  let erasureActionTokenStore: jest.Mocked<IErasureActionTokenStore>;
   let logger: jest.Mocked<IAppLogger>;
   let useCase: LoginUseCase;
 
@@ -69,6 +76,20 @@ describe("LoginUseCase", () => {
       getUserRevocationTimestamp: jest.fn().mockResolvedValue(null),
       isUserRevoked: jest.fn().mockResolvedValue(false),
     };
+    otpService = {
+      generateOtp: jest.fn(),
+      generateOpaqueToken: jest.fn().mockReturnValue("fresh-erasure-action-token"),
+      hashOtp: jest.fn(),
+      hashToken: jest.fn().mockReturnValue("sha256-fresh-erasure-action-token"),
+    };
+    erasureActionTokenStore = {
+      createToken: jest.fn().mockResolvedValue(undefined),
+      findToken: jest.fn(),
+      reserveForCancellation: jest.fn(),
+      renewReservation: jest.fn(),
+      commitReservation: jest.fn(),
+      releaseReservation: jest.fn(),
+    };
     logger = {
       info: jest.fn(),
       warn: jest.fn(),
@@ -80,6 +101,8 @@ describe("LoginUseCase", () => {
       passwordHasher as unknown as IPasswordHasher,
       tokenService,
       authSessionStore,
+      otpService,
+      erasureActionTokenStore,
       logger,
     );
   });
@@ -222,10 +245,13 @@ describe("LoginUseCase", () => {
     ).rejects.toBeInstanceOf(AccountNotVerifiedException);
   });
 
-  it("throws AccountSuspendedException for BLOCKED accounts after valid password check", async () => {
+  it("throws AccountSuspendedException for BLOCKED accounts after valid password check without issuing an erasure action token", async () => {
     userRepository.findForLoginByEmail.mockResolvedValueOnce({
       ...activeUser,
       status: AccountStatus.BLOCKED,
+      erasureRequestedAt: new Date(Date.now() - 2 * 24 * 3600 * 1000),
+      erasureScheduledAt: new Date(Date.now() + 28 * 24 * 3600 * 1000),
+      erasureCompletedAt: null,
     });
 
     await expect(
@@ -236,6 +262,8 @@ describe("LoginUseCase", () => {
     ).rejects.toBeInstanceOf(AccountSuspendedException);
 
     expect(tokenService.issueAuthTokens).not.toHaveBeenCalled();
+    expect(otpService.generateOpaqueToken).not.toHaveBeenCalled();
+    expect(erasureActionTokenStore.createToken).not.toHaveBeenCalled();
   });
 
   it("throws AccountInactiveException for INACTIVE accounts without active erasure window", async () => {
@@ -250,9 +278,11 @@ describe("LoginUseCase", () => {
         password: "StrongPassword!123",
       }),
     ).rejects.toBeInstanceOf(AccountInactiveException);
+    expect(otpService.generateOpaqueToken).not.toHaveBeenCalled();
+    expect(erasureActionTokenStore.createToken).not.toHaveBeenCalled();
   });
 
-  it("throws AccountErasurePendingException for INACTIVE accounts inside an active erasure grace period", async () => {
+  it("issues and hashes a fresh erasureActionToken for pending-erasure accounts after password verification without issuing auth tokens", async () => {
     const requestedAt = new Date(Date.now() - 2 * 24 * 3600 * 1000);
     const scheduledAt = new Date(Date.now() + 28 * 24 * 3600 * 1000);
     userRepository.findForLoginByEmail.mockResolvedValueOnce({
@@ -277,7 +307,151 @@ describe("LoginUseCase", () => {
     expect((thrown as AccountErasurePendingException).details).toEqual({
       erasureRequestedAt: requestedAt.toISOString(),
       erasureScheduledAt: scheduledAt.toISOString(),
+      erasureActionToken: "fresh-erasure-action-token",
     });
+    expect(otpService.generateOpaqueToken).toHaveBeenCalledTimes(1);
+    expect(otpService.hashToken).toHaveBeenCalledWith(
+      "fresh-erasure-action-token",
+    );
+    expect(erasureActionTokenStore.createToken).toHaveBeenCalledWith({
+      userId: activeUser.userId,
+      tokenHash: "sha256-fresh-erasure-action-token",
+      ttlSeconds: ERASURE_ACTION_TOKEN_TTL_SECONDS,
+    });
+    expect(tokenService.issueAuthTokens).not.toHaveBeenCalled();
+    expect(authSessionStore.storeRefreshSession).not.toHaveBeenCalled();
+  });
+
+  it("does not generate or store an erasureActionToken when password fails for a pending-erasure account", async () => {
+    const requestedAt = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+    const scheduledAt = new Date(Date.now() + 28 * 24 * 3600 * 1000);
+    userRepository.findForLoginByEmail.mockResolvedValueOnce({
+      ...activeUser,
+      status: AccountStatus.INACTIVE,
+      erasureRequestedAt: requestedAt,
+      erasureScheduledAt: scheduledAt,
+      erasureCompletedAt: null,
+    });
+    passwordHasher.verify.mockResolvedValueOnce(false);
+
+    await expect(
+      useCase.execute({
+        email: "rahul@example.com",
+        password: "WrongPassword!123",
+      }),
+    ).rejects.toBeInstanceOf(InvalidCredentialsException);
+
+    expect(otpService.generateOpaqueToken).not.toHaveBeenCalled();
+    expect(otpService.hashToken).not.toHaveBeenCalled();
+    expect(erasureActionTokenStore.createToken).not.toHaveBeenCalled();
+    expect(tokenService.issueAuthTokens).not.toHaveBeenCalled();
+  });
+
+  it("issues independent fresh erasureActionTokens on repeated pending-erasure logins without invalidating prior tokens", async () => {
+    const requestedAt = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+    const scheduledAt = new Date(Date.now() + 28 * 24 * 3600 * 1000);
+    userRepository.findForLoginByEmail.mockResolvedValue({
+      ...activeUser,
+      status: AccountStatus.INACTIVE,
+      erasureRequestedAt: requestedAt,
+      erasureScheduledAt: scheduledAt,
+      erasureCompletedAt: null,
+    });
+    otpService.generateOpaqueToken
+      .mockReturnValueOnce("token-1")
+      .mockReturnValueOnce("token-2");
+    otpService.hashToken
+      .mockReturnValueOnce("hash-1")
+      .mockReturnValueOnce("hash-2");
+
+    await expect(
+      useCase.execute({
+        email: "rahul@example.com",
+        password: "StrongPassword!123",
+      }),
+    ).rejects.toMatchObject({
+      details: {
+        erasureRequestedAt: requestedAt.toISOString(),
+        erasureScheduledAt: scheduledAt.toISOString(),
+        erasureActionToken: "token-1",
+      },
+    });
+    await expect(
+      useCase.execute({
+        email: "rahul@example.com",
+        password: "StrongPassword!123",
+      }),
+    ).rejects.toMatchObject({
+      details: {
+        erasureRequestedAt: requestedAt.toISOString(),
+        erasureScheduledAt: scheduledAt.toISOString(),
+        erasureActionToken: "token-2",
+      },
+    });
+
+    expect(erasureActionTokenStore.createToken).toHaveBeenNthCalledWith(1, {
+      userId: activeUser.userId,
+      tokenHash: "hash-1",
+      ttlSeconds: ERASURE_ACTION_TOKEN_TTL_SECONDS,
+    });
+    expect(erasureActionTokenStore.createToken).toHaveBeenNthCalledWith(2, {
+      userId: activeUser.userId,
+      tokenHash: "hash-2",
+      ttlSeconds: ERASURE_ACTION_TOKEN_TTL_SECONDS,
+    });
+    expect(authSessionStore.revokeAllUserSessions).not.toHaveBeenCalled();
+  });
+
+  it("logs safely and fails without returning an unstored erasureActionToken when token generation or Redis storage fails", async () => {
+    const requestedAt = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+    const scheduledAt = new Date(Date.now() + 28 * 24 * 3600 * 1000);
+    userRepository.findForLoginByEmail.mockResolvedValue({
+      ...activeUser,
+      status: AccountStatus.INACTIVE,
+      erasureRequestedAt: requestedAt,
+      erasureScheduledAt: scheduledAt,
+      erasureCompletedAt: null,
+    });
+
+    otpService.generateOpaqueToken.mockImplementationOnce(() => {
+      throw new Error("CSPRNG failure");
+    });
+
+    await expect(
+      useCase.execute({
+        email: "rahul@example.com",
+        password: "StrongPassword!123",
+      }),
+    ).rejects.toThrow("CSPRNG failure");
+    expect(erasureActionTokenStore.createToken).not.toHaveBeenCalled();
+
+    erasureActionTokenStore.createToken.mockRejectedValueOnce(
+      new Error("Redis unavailable"),
+    );
+
+    let storeThrown: unknown;
+    try {
+      await useCase.execute({
+        email: "rahul@example.com",
+        password: "StrongPassword!123",
+      });
+    } catch (error) {
+      storeThrown = error;
+    }
+
+    expect(storeThrown).toBeInstanceOf(Error);
+    expect(storeThrown).not.toBeInstanceOf(AccountErasurePendingException);
+    expect(logger.error).toHaveBeenCalledWith(
+      "Failed to persist scoped erasureActionToken in Redis on pending-erasure login",
+      {
+        userId: activeUser.userId,
+        errorName: "Error",
+      },
+    );
+    const serializedLogs = JSON.stringify(logger.error.mock.calls);
+    expect(serializedLogs).not.toContain("fresh-erasure-action-token");
+    expect(serializedLogs).not.toContain("sha256-fresh-erasure-action-token");
+    expect(serializedLogs).not.toContain("StrongPassword!123");
   });
 
   it("logs safely without leaking secrets and rethrows when token generation fails", async () => {

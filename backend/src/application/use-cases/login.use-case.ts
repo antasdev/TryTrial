@@ -1,8 +1,16 @@
-import { InvalidCredentialsException } from "../../domain/exceptions/domain.exception";
+import {
+  AccountErasurePendingException,
+  InvalidCredentialsException,
+} from "../../domain/exceptions/domain.exception";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import type { LoginCommand, LoginExecutionResult } from "../dto/login.dto";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
 import type { IAuthSessionStore } from "../interfaces/auth-session-store.interface";
+import {
+  ERASURE_ACTION_TOKEN_TTL_SECONDS,
+  type IErasureActionTokenStore,
+} from "../interfaces/erasure-action-token-store.interface";
+import type { IOtpService } from "../interfaces/otp-service.interface";
 import type { IPasswordHasher } from "../interfaces/password-hasher.interface";
 import type { ITokenService } from "../interfaces/token-service.interface";
 import { assertAccountCanLogin } from "../../domain/policies/account-lifecycle.policy";
@@ -21,6 +29,8 @@ export class LoginUseCase {
     private readonly passwordHasher: IPasswordHasher,
     private readonly tokenService: ITokenService,
     private readonly authSessionStore: IAuthSessionStore,
+    private readonly otpService: IOtpService,
+    private readonly erasureActionTokenStore: IErasureActionTokenStore,
     private readonly logger: IAppLogger,
   ) {}
 
@@ -44,7 +54,58 @@ export class LoginUseCase {
       throw new InvalidCredentialsException();
     }
 
-    assertAccountCanLogin(user);
+    try {
+      assertAccountCanLogin(user);
+    } catch (error) {
+      if (
+        error instanceof AccountErasurePendingException &&
+        user.erasureRequestedAt &&
+        user.erasureScheduledAt
+      ) {
+        let rawActionToken: string;
+        let actionTokenHash: string;
+        try {
+          rawActionToken = this.otpService.generateOpaqueToken();
+          actionTokenHash = this.otpService.hashToken(rawActionToken);
+        } catch (tokenError) {
+          this.logger.error(
+            "Failed to generate scoped erasureActionToken on pending-erasure login",
+            {
+              userId: user.userId,
+              errorName:
+                tokenError instanceof Error ? tokenError.name : "UnknownError",
+            },
+          );
+          throw tokenError;
+        }
+
+        try {
+          await this.erasureActionTokenStore.createToken({
+            userId: user.userId,
+            tokenHash: actionTokenHash,
+            ttlSeconds: ERASURE_ACTION_TOKEN_TTL_SECONDS,
+          });
+        } catch (storeError) {
+          this.logger.error(
+            "Failed to persist scoped erasureActionToken in Redis on pending-erasure login",
+            {
+              userId: user.userId,
+              errorName:
+                storeError instanceof Error ? storeError.name : "UnknownError",
+            },
+          );
+          throw storeError;
+        }
+
+        throw new AccountErasurePendingException(
+          user.erasureRequestedAt,
+          user.erasureScheduledAt,
+          rawActionToken,
+        );
+      }
+
+      throw error;
+    }
 
     return issueLoginSession(
       {

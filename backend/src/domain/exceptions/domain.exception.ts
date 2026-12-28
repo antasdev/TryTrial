@@ -135,7 +135,11 @@ export class AccountNotVerifiedException extends DomainException {
 }
 
 export class AccountErasurePendingException extends DomainException {
-  constructor(erasureRequestedAt: Date, erasureScheduledAt: Date) {
+  constructor(
+    erasureRequestedAt: Date,
+    erasureScheduledAt: Date,
+    erasureActionToken?: string,
+  ) {
     super(
       "ACCOUNT_ERASURE_PENDING",
       "Account erasure is pending during the 30-day grace period.",
@@ -143,6 +147,7 @@ export class AccountErasurePendingException extends DomainException {
       {
         erasureRequestedAt: erasureRequestedAt.toISOString(),
         erasureScheduledAt: erasureScheduledAt.toISOString(),
+        ...(erasureActionToken !== undefined ? { erasureActionToken } : {}),
       },
     );
   }
@@ -183,6 +188,12 @@ export class AccessTokenUnauthorizedException extends DomainException {
     message = "Authentication token is missing, invalid, or expired.",
   ) {
     super("UNAUTHORIZED", message, 401);
+  }
+}
+
+export class UserProfileNotFoundException extends DomainException {
+  constructor() {
+    super("PROFILE_NOT_FOUND", "User profile was not found.", 404);
   }
 }
 
@@ -262,5 +273,50 @@ export class GoogleAuthFailedException extends DomainException {
     message = "Google authentication could not be completed. Please try again.",
   ) {
     super("GOOGLE_AUTH_FAILED", message, 400);
+  }
+}
+
+export class FileValidationFailedException extends DomainException {
+  constructor(
+    message = "Uploaded file failed validation.",
+    details?: unknown,
+  ) {
+    super("FILE_VALIDATION_FAILED", message, 400, details);
+  }
+}
+
+export class UploadAuthorizationException extends DomainException {
+  constructor(
+    message = "You are not authorized to access or attach this upload.",
+  ) {
+    super("FORBIDDEN", message, 403);
+  }
+}
+
+export class StorageServiceUnavailableException extends DomainException {
+  constructor(
+    message = "Object storage service is currently unavailable. Please try again later.",
+  ) {
+    super("STORAGE_UNAVAILABLE", message, 503);
+  }
+}
+
+export class ErasureCancellationExpiredException extends DomainException {
+  constructor() {
+    super(
+      "ERASURE_CANCELLATION_EXPIRED",
+      "Account erasure grace period has expired or erasure is no longer cancellable.",
+      409,
+    );
+  }
+}
+
+export class ErasureCancellationFinalizationException extends DomainException {
+  constructor() {
+    super(
+      "SERVICE_UNAVAILABLE",
+      "Account erasure was cancelled, but the cancellation action token could not be finalized at this time. Please check erasure status before retrying.",
+      503,
+    );
   }
 }

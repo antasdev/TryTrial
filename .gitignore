@@ -48,9 +48,11 @@ temp/
 *.local
 
 # Uploaded files and local storage / generated runtime media
-uploads/
+/uploads/
+/backend/uploads/
 tmp-uploads/
-storage/
+/storage/
+/backend/storage/
 minio-data/
 
 # IDE and editor files

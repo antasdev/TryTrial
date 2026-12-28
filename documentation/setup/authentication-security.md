@@ -184,7 +184,7 @@ Backend authorization enforces `UserBlock` restrictions (never relying only on f
 
 ## 7. Secure Object Storage, Proof Document Access and Data Retention
 
-- **Application-level storage abstraction:** Keep object storage behind an application-level interface so providers can change without rewriting business logic. Use **MinIO** in local development (S3-compatible local testing) and **AWS S3** in staging and production (mature access controls and lifecycle policies).
+- **Application-level storage abstraction:** Keep object storage behind an application-level interface (`IFileStorageService`) so providers can change without rewriting business logic. Use **AWS S3** in both development and production with separate environment buckets, least-privilege IAM policies, and lifecycle rules.
 - **Public vs. private buckets:**
   - **Public assets (non-guessable UUID keys):** `UserProfile.profile_image`, `Club.logo_url`, `Club.cover_image_url`, and future social media assets.
   - **Private bucket (never publicly addressable):** `ManagerApplication.proof_document_url` (stored as a private object key in PostgreSQL, not a public URL).

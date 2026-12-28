@@ -3,9 +3,23 @@ import { AccountStatus } from "../../src/domain/enums/account-status.enum";
 import { AuthProvider } from "../../src/domain/enums/auth-provider.enum";
 import { UserRole } from "../../src/domain/enums/user-role.enum";
 import {
+  AccessTokenUnauthorizedException,
   AccountSuspendedException,
+  ErasureCancellationExpiredException,
   GoogleIdentityAlreadyLinkedException,
+  UsernameTakenException,
+  VerificationTokenInvalidException,
 } from "../../src/domain/exceptions/domain.exception";
+import { assertAccountCanLogin } from "../../src/domain/policies/account-lifecycle.policy";
+import type {
+  AccountErasureStatusRecord,
+  CancelAccountErasureInput,
+  CancelAccountErasureResult,
+  DeactivateOwnAccountResult,
+  IAccountLifecycleRepository,
+  RequestAccountErasureInput,
+  RequestAccountErasureResult,
+} from "../../src/domain/repositories/account-lifecycle.repository.interface";
 import type {
   CreateGoogleUserInput,
   CreateGoogleUserResult,
@@ -22,6 +36,7 @@ import type {
   LoginUserRecord,
   PasswordResetUserRecord,
   SessionUserRecord,
+  UpdateOwnProfileInput,
   VerificationUserRecord,
 } from "../../src/domain/repositories/user.repository.interface";
 import {
@@ -30,7 +45,10 @@ import {
 } from "../factories/user.factory";
 
 export class InMemoryUserRepository
-  implements jest.Mocked<IUserRepository>, jest.Mocked<IGoogleAuthRepository>
+  implements
+    jest.Mocked<IUserRepository>,
+    jest.Mocked<IGoogleAuthRepository>,
+    jest.Mocked<IAccountLifecycleRepository>
 {
   readonly usersById = new Map<string, InMemoryStoredUser>();
 
@@ -90,6 +108,225 @@ export class InMemoryUserRepository
   findById: jest.MockedFunction<IUserRepository["findById"]> = jest.fn(
     (id: string) => Promise.resolve(this.usersById.get(id) ?? null),
   );
+
+  deactivateOwnAccount: jest.MockedFunction<
+    IAccountLifecycleRepository["deactivateOwnAccount"]
+  > = jest.fn((userId: string): Promise<DeactivateOwnAccountResult> => {
+    const user = this.usersById.get(userId);
+    if (!user) {
+      return Promise.reject(new AccessTokenUnauthorizedException());
+    }
+
+    try {
+      assertAccountCanLogin({
+        status: user.status,
+        emailVerifiedAt: user.emailVerifiedAt,
+        erasureRequestedAt: user.erasureRequestedAt,
+        erasureScheduledAt: user.erasureScheduledAt,
+        erasureCompletedAt: user.erasureCompletedAt,
+      });
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error("Account deactivation rejected."),
+      );
+    }
+
+    user.status = AccountStatus.INACTIVE;
+    user.updatedAt = new Date();
+
+    return Promise.resolve({
+      userId: user.id,
+      status: AccountStatus.INACTIVE,
+    });
+  });
+
+  requestAccountErasure: jest.MockedFunction<
+    IAccountLifecycleRepository["requestAccountErasure"]
+  > = jest.fn(
+    (input: RequestAccountErasureInput): Promise<RequestAccountErasureResult> => {
+      const user = this.usersById.get(input.userId);
+      if (!user) {
+        return Promise.reject(new AccessTokenUnauthorizedException());
+      }
+
+      try {
+        assertAccountCanLogin(
+          {
+            status: user.status,
+            emailVerifiedAt: user.emailVerifiedAt,
+            erasureRequestedAt: user.erasureRequestedAt,
+            erasureScheduledAt: user.erasureScheduledAt,
+            erasureCompletedAt: user.erasureCompletedAt,
+          },
+          input.requestedAt.getTime(),
+        );
+      } catch (error) {
+        return Promise.reject(
+          error instanceof Error
+            ? error
+            : new Error("Account erasure request rejected."),
+        );
+      }
+
+      user.status = AccountStatus.INACTIVE;
+      user.erasureRequestedAt = input.requestedAt;
+      user.erasureScheduledAt = input.scheduledAt;
+      user.erasureCancelledAt = null;
+      user.updatedAt = new Date();
+
+      return Promise.resolve({
+        userId: user.id,
+        status: AccountStatus.INACTIVE,
+        erasureRequestedAt: input.requestedAt,
+        erasureScheduledAt: input.scheduledAt,
+      });
+    },
+  );
+
+  findErasureStatusByUserId: jest.MockedFunction<
+    IAccountLifecycleRepository["findErasureStatusByUserId"]
+  > = jest.fn((userId: string): Promise<AccountErasureStatusRecord | null> => {
+    const user = this.usersById.get(userId);
+    if (!user) {
+      return Promise.resolve(null);
+    }
+
+    return Promise.resolve({
+      erasureRequestedAt: user.erasureRequestedAt,
+      erasureScheduledAt: user.erasureScheduledAt,
+      erasureCancelledAt: user.erasureCancelledAt,
+      erasureCompletedAt: user.erasureCompletedAt,
+    });
+  });
+
+  cancelAccountErasure: jest.MockedFunction<
+    IAccountLifecycleRepository["cancelAccountErasure"]
+  > = jest.fn(
+    async (
+      input: CancelAccountErasureInput,
+    ): Promise<CancelAccountErasureResult> => {
+      const user = this.usersById.get(input.userId);
+      if (!user) {
+        throw new VerificationTokenInvalidException();
+      }
+
+      const isPendingErasure =
+        (user.status === AccountStatus.INACTIVE ||
+          user.status === AccountStatus.BLOCKED) &&
+        user.erasureCompletedAt === null &&
+        user.erasureCancelledAt === null &&
+        user.erasureRequestedAt !== null &&
+        user.erasureScheduledAt !== null &&
+        input.cancelledAt.getTime() < user.erasureScheduledAt.getTime();
+
+      if (!isPendingErasure) {
+        throw new ErasureCancellationExpiredException();
+      }
+
+      if (input.confirmReservation) {
+        const stillOwned = await input.confirmReservation();
+        if (!stillOwned) {
+          throw new VerificationTokenInvalidException();
+        }
+      }
+
+      const nextStatus =
+        user.status === AccountStatus.BLOCKED || user.blockedAt !== null
+          ? AccountStatus.BLOCKED
+          : user.emailVerifiedAt !== null
+            ? AccountStatus.ACTIVE
+            : user.status;
+
+      user.status = nextStatus;
+      user.erasureCancelledAt = input.cancelledAt;
+      user.erasureScheduledAt = null;
+      user.updatedAt = new Date();
+
+      return {
+        userId: user.id,
+        accountStatus: nextStatus,
+        erasureCancelledAt: input.cancelledAt,
+      };
+    },
+  );
+
+  findOwnProfileByUserId: jest.MockedFunction<
+    IUserRepository["findOwnProfileByUserId"]
+  > = jest.fn((userId: string) => {
+    const user = this.usersById.get(userId);
+    return Promise.resolve(user?.profile ? { ...user.profile } : null);
+  });
+
+  updateOwnProfileByUserId: jest.MockedFunction<
+    IUserRepository["updateOwnProfileByUserId"]
+  > = jest.fn((userId: string, input: UpdateOwnProfileInput) => {
+    const user = this.usersById.get(userId);
+    if (!user || !user.profile) {
+      return Promise.resolve(null);
+    }
+
+    if (input.userName !== undefined) {
+      for (const other of this.usersById.values()) {
+        if (other.id !== userId && other.profile?.userName === input.userName) {
+          return Promise.reject(new UsernameTakenException());
+        }
+      }
+    }
+
+    const updatedProfile = {
+      ...user.profile,
+      ...(input.userName !== undefined ? { userName: input.userName } : {}),
+      ...(input.displayName !== undefined
+        ? { displayName: input.displayName }
+        : {}),
+      ...(input.phoneNo !== undefined ? { phoneNo: input.phoneNo } : {}),
+      ...(input.dateOfBirth !== undefined
+        ? {
+            dateOfBirth:
+              input.dateOfBirth === null
+                ? null
+                : new Date(
+                    Date.UTC(
+                      input.dateOfBirth.getUTCFullYear(),
+                      input.dateOfBirth.getUTCMonth(),
+                      input.dateOfBirth.getUTCDate(),
+                    ),
+                  ),
+          }
+        : {}),
+      ...(input.bio !== undefined ? { bio: input.bio } : {}),
+      ...(input.location !== undefined ? { location: input.location } : {}),
+      ...(input.showOnlineStatus !== undefined
+        ? { showOnlineStatus: input.showOnlineStatus }
+        : {}),
+      updatedAt: new Date(),
+    };
+
+    user.profile = updatedProfile;
+    return Promise.resolve({ ...updatedProfile });
+  });
+
+  updateOwnProfileImageByUserId: jest.MockedFunction<
+    IUserRepository["updateOwnProfileImageByUserId"]
+  > = jest.fn((userId: string, profileImage: string) => {
+    const user = this.usersById.get(userId);
+    if (!user || !user.profile) {
+      return Promise.resolve(null);
+    }
+
+    const previousProfileImage = user.profile.profileImage;
+    const updatedProfile = {
+      ...user.profile,
+      profileImage,
+      updatedAt: new Date(),
+    };
+    user.profile = updatedProfile;
+
+    return Promise.resolve({
+      profile: { ...updatedProfile },
+      previousProfileImage,
+    });
+  });
 
   existsByEmail: jest.MockedFunction<IUserRepository["existsByEmail"]> =
     jest.fn((email: string) =>

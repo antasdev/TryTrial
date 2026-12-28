@@ -7,9 +7,12 @@ import {
   AccountSuspendedException,
 } from "../exceptions/domain.exception";
 import {
+  ACCOUNT_ERASURE_GRACE_PERIOD_DAYS,
   assertAccountCanLogin,
   assertAccountNotSuspendedOrInactive,
   assertAccountPendingVerification,
+  computeErasureScheduledAt,
+  resolveAccountErasureStatus,
 } from "./account-lifecycle.policy";
 
 describe("account-lifecycle.policy", () => {
@@ -173,6 +176,61 @@ describe("account-lifecycle.policy", () => {
           nowMs,
         ),
       ).toThrow(AccountInactiveException);
+    });
+  });
+
+  describe("computeErasureScheduledAt", () => {
+    it("computes exact 30-day grace-period end timestamp", () => {
+      const requestedAt = new Date("2026-12-07T18:00:00.000Z");
+      const scheduledAt = computeErasureScheduledAt(requestedAt);
+
+      expect(ACCOUNT_ERASURE_GRACE_PERIOD_DAYS).toBe(30);
+      expect(scheduledAt.toISOString()).toBe("2027-01-06T18:00:00.000Z");
+    });
+  });
+
+  describe("resolveAccountErasureStatus", () => {
+    it("resolves COMPLETED, CANCELLED, PENDING, or null consistently", () => {
+      const requestedAt = new Date("2026-12-07T18:00:00.000Z");
+      const scheduledAt = new Date("2027-01-06T18:00:00.000Z");
+      const cancelledAt = new Date("2026-12-10T18:00:00.000Z");
+      const completedAt = new Date("2027-01-07T00:00:00.000Z");
+
+      expect(
+        resolveAccountErasureStatus({
+          erasureRequestedAt: requestedAt,
+          erasureScheduledAt: scheduledAt,
+          erasureCancelledAt: null,
+          erasureCompletedAt: null,
+        }),
+      ).toBe("PENDING");
+
+      expect(
+        resolveAccountErasureStatus({
+          erasureRequestedAt: requestedAt,
+          erasureScheduledAt: null,
+          erasureCancelledAt: cancelledAt,
+          erasureCompletedAt: null,
+        }),
+      ).toBe("CANCELLED");
+
+      expect(
+        resolveAccountErasureStatus({
+          erasureRequestedAt: requestedAt,
+          erasureScheduledAt: scheduledAt,
+          erasureCancelledAt: null,
+          erasureCompletedAt: completedAt,
+        }),
+      ).toBe("COMPLETED");
+
+      expect(
+        resolveAccountErasureStatus({
+          erasureRequestedAt: null,
+          erasureScheduledAt: null,
+          erasureCancelledAt: null,
+          erasureCompletedAt: null,
+        }),
+      ).toBeNull();
     });
   });
 });

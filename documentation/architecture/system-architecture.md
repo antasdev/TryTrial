@@ -514,7 +514,7 @@ This prevents business logic from depending directly on external providers.
 | Service | Purpose | Planned Technology |
 |---|---|---|
 | Email | OTP and notifications | Nodemailer with an email provider |
-| File Storage | Profile images, club logos and documents | MinIO (local dev) and AWS S3 (staging/production) behind an S3-compatible storage interface |
+| File Storage | Profile images, club logos and documents | AWS S3 (separate dev and prod buckets) behind an application-layer storage interface |
 | AI Opportunity Discovery | Discover and extract football opportunities | LangChain, Tavily API and LLM |
 | AI Content Moderation | Football relevance and content-safety checks | CLIP-based processing |
 | Background Jobs | Scheduled tasks and asynchronous processing | BullMQ and Redis |
@@ -526,8 +526,8 @@ Specific providers and infrastructure choices will be confirmed during implement
 
 ### 9.1 Object Storage and Data Retention Architecture
 
-- **Application-level storage abstraction:** Business logic depends on an application-layer storage interface (`FileStorageService` port), backed by **MinIO** in local development (S3-compatible local testing) and **AWS S3** in staging and production (mature access controls and lifecycle policies) so the provider can be swapped without rewriting domain/application logic.
-- **Private bucket & presigned access:** Public media (profile images, club logos/cover images, future social media) use UUID keys, while `ManagerApplication.proof_document_url` files are stored in a **private bucket** and served exclusively via short-lived **presigned GET URLs** to the applicant or `ADMIN`. Uploads validate MIME types, magic bytes, and size limits (5 MB images; 10 MB proof documents). Replacement commits the new object key to PostgreSQL first before deleting the prior object.
+- **Application-level storage abstraction:** Business logic depends on an application-layer storage interface (`IFileStorageService` port), implemented in infrastructure by `S3FileStorageService` using the official AWS SDK v3 (`@aws-sdk/client-s3` and `@aws-sdk/s3-presigned-post`) against **AWS S3** in both **development** and **production** (using isolated buckets per environment and `STORAGE_PUBLIC_BASE_URL` / S3 or CloudFront public delivery) so storage internals stay cleanly decoupled from domain/application logic.
+- **Private bucket, staging promotion & presigned access:** Profile image uploads are presigned to a private staging prefix (`staging/users/...` in `STORAGE_PRIVATE_BUCKET`), validated (magic bytes, dimensions, pixel limit, single-use Redis `jti` token), stripped of EXIF/embedded metadata and re-encoded to WebP via `Sharp`, and promoted server-side to immutable `public/users/...` keys in `STORAGE_PUBLIC_BUCKET`. `ManagerApplication.proof_document_url` files are stored in the **private bucket** and served exclusively via short-lived **presigned GET URLs** to the applicant or `ADMIN`. Replacement commits the new object key to PostgreSQL first before deleting staging and prior managed public objects.
 - **Data retention & erasure defaults (proposed operational defaults, subject to pre-production legal/business review):**
   - **Proof documents:** Delete the physical proof file from object storage (not just the database reference) **90 days** after application resolution (`APPROVED` or `REJECTED`), unless subject to an active dispute or legal hold.
   - **User account erasure:** Enforce a **30-day grace period** (`erasure_requested_at`, `erasure_scheduled_at`) during which normal login is blocked and status check / cancellation (`erasure_cancelled_at`) use a scoped `erasureActionToken`, before anonymizing/erasing eligible personal data (`erasure_completed_at`) and retaining only documented exception records needed for legitimate operational, security, financial, or legal reasons (`ClubMembership` history, `ManagerApplication` audit/cooldown records, `ClubManagerTransfer` records, and admin moderation metadata).
@@ -621,7 +621,7 @@ The application will follow these security practices:
 - Use Helmet for HTTP security headers.
 - Apply API rate limiting.
 - Protect sensitive environment variables.
-- Restrict access to manager application proof documents in a private AWS S3 / MinIO bucket using short-lived presigned GET URLs for the applicant and `ADMIN` only, and purge proof files from storage 90 days after resolution (unless under dispute/legal hold).
+- Restrict access to manager application proof documents in a private AWS S3 bucket using short-lived presigned GET URLs for the applicant and `ADMIN` only, and purge proof files from storage 90 days after resolution (unless under dispute/legal hold).
 - Restrict centralized Loki log access (30-day retention in staging/production) to authorized administrators, and prevent logging passwords, OTPs, tokens, or unnecessary personal data.
 - Use secure file upload validation (MIME type, magic bytes, size limits).
 - Prevent unauthorized access to user and club resources.
@@ -691,7 +691,7 @@ These modules will be integrated progressively according to the four-week projec
 
 ## 17. Pre-Production Policy Verification
 
-All six core Week 1 design decisions, account verification rules, club `(name, district)` reservation (`INACTIVE` reserves identity until permanent deletion), and storage provider choices (**MinIO** for local development; **AWS S3** for staging and production) have been resolved. Before production launch, verify the proposed operational retention defaults against applicable legal and business requirements:
+All six core Week 1 design decisions, account verification rules, club `(name, district)` reservation (`INACTIVE` reserves identity until permanent deletion), and storage provider choices (**AWS S3** with separate buckets for development, staging, and production) have been resolved. Before production launch, verify the proposed operational retention defaults against applicable legal and business requirements:
 
 - **90-day** post-resolution object-storage deletion window for `ManagerApplication` proof files (absent active dispute or legal hold).
 - **30-day** grace period for user-requested account erasure (login blocked with clear request status during grace period) before PII anonymization/erasure.

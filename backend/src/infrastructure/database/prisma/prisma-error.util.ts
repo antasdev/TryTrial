@@ -28,6 +28,15 @@ export function isPrismaUniqueConstraintError(
   );
 }
 
+export function isPrismaRecordNotFoundError(
+  error: unknown,
+): error is Prisma.PrismaClientKnownRequestError {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2025"
+  );
+}
+
 /**
  * Extracts unique-constraint field and index identifiers from both standard
  * Prisma `meta.target` and Prisma 7 Neon driver-adapter `meta.driverAdapterError`.

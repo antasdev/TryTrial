@@ -8,10 +8,16 @@ import { AccountStatus } from "../../src/domain/enums/account-status.enum";
 import { AuthProvider } from "../../src/domain/enums/auth-provider.enum";
 import { UserRole } from "../../src/domain/enums/user-role.enum";
 import {
+  AccessTokenUnauthorizedException,
+  AccountErasurePendingException,
+  AccountInactiveException,
+  AccountNotVerifiedException,
   AccountSuspendedException,
   EmailAlreadyRegisteredException,
+  ErasureCancellationExpiredException,
   GoogleIdentityAlreadyLinkedException,
   UsernameTakenException,
+  VerificationTokenInvalidException,
 } from "../../src/domain/exceptions/domain.exception";
 import { PrismaService } from "../../src/infrastructure/database/prisma/prisma.service";
 import { PrismaUserRepository } from "../../src/infrastructure/repositories/prisma-user.repository";
@@ -716,6 +722,645 @@ describe("PrismaUserRepository (Real PostgreSQL Integration)", () => {
           where: { userId: blockedUser.userId },
         });
       expect(blockedIdentities).toHaveLength(0);
+    });
+  });
+
+  describe("findOwnProfileByUserId", () => {
+    it("reads populated and nullable own profile fields cleanly from PostgreSQL", async () => {
+      const userName = uniqueUserName("own_prof");
+      const created = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("own-prof"),
+        passwordHash: "$argon2id$hash",
+        userName,
+        displayName: "Own Profile User",
+      });
+      trackUserId(created.userId);
+
+      const initial = await repository.findOwnProfileByUserId(created.userId);
+      expect(initial).toMatchObject({
+        userId: created.userId,
+        userName,
+        displayName: "Own Profile User",
+        phoneNo: null,
+        dateOfBirth: null,
+        profileImage: null,
+        bio: null,
+        location: null,
+        showOnlineStatus: true,
+        lastSeenAt: null,
+      });
+
+      const dob = new Date("2002-07-19T00:00:00.000Z");
+      const lastSeenAt = new Date("2026-12-20T10:15:00.000Z");
+      await prismaService.userProfile.update({
+        where: { userId: created.userId },
+        data: {
+          phoneNo: "+919876543210",
+          dateOfBirth: dob,
+          bio: "Wingback",
+          location: "Thrissur, Kerala",
+          showOnlineStatus: false,
+          lastSeenAt,
+        },
+      });
+
+      const updated = await repository.findOwnProfileByUserId(created.userId);
+      expect(updated).toMatchObject({
+        userId: created.userId,
+        userName,
+        displayName: "Own Profile User",
+        phoneNo: "+919876543210",
+        dateOfBirth: dob,
+        bio: "Wingback",
+        location: "Thrissur, Kerala",
+        showOnlineStatus: false,
+        lastSeenAt,
+      });
+
+      await expect(
+        repository.findOwnProfileByUserId(randomUUID()),
+      ).resolves.toBeNull();
+    });
+  });
+
+  describe("updateOwnProfileByUserId", () => {
+    it("updates partial fields, clears nullables, keeps unchanged username, and rejects conflicts in PostgreSQL", async () => {
+      const userNameA = uniqueUserName("upd_a");
+      const userNameB = uniqueUserName("upd_b");
+
+      const userA = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("upd-a"),
+        passwordHash: "$argon2id$hash",
+        userName: userNameA,
+        displayName: "User A",
+      });
+      trackUserId(userA.userId);
+
+      const userB = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("upd-b"),
+        passwordHash: "$argon2id$hash",
+        userName: userNameB,
+        displayName: "User B",
+      });
+      trackUserId(userB.userId);
+
+      const dob = new Date("2001-05-14T00:00:00.000Z");
+      const updated = await repository.updateOwnProfileByUserId(userA.userId, {
+        displayName: "User A Updated",
+        phoneNo: "+919876543210",
+        dateOfBirth: dob,
+        bio: "Center back",
+        location: "Kochi",
+        showOnlineStatus: false,
+      });
+
+      expect(updated).toMatchObject({
+        userId: userA.userId,
+        userName: userNameA,
+        displayName: "User A Updated",
+        phoneNo: "+919876543210",
+        dateOfBirth: dob,
+        bio: "Center back",
+        location: "Kochi",
+        showOnlineStatus: false,
+      });
+
+      // Unchanged own username + partial clear preserves untouched fields
+      const cleared = await repository.updateOwnProfileByUserId(userA.userId, {
+        userName: userNameA,
+        bio: null,
+        dateOfBirth: null,
+      });
+      expect(cleared).toMatchObject({
+        userName: userNameA,
+        displayName: "User A Updated",
+        phoneNo: "+919876543210",
+        dateOfBirth: null,
+        bio: null,
+        location: "Kochi",
+        showOnlineStatus: false,
+      });
+
+      await expect(
+        repository.updateOwnProfileByUserId(userA.userId, {
+          userName: userNameB,
+        }),
+      ).rejects.toBeInstanceOf(UsernameTakenException);
+
+      await expect(
+        repository.updateOwnProfileByUserId(randomUUID(), { bio: "Missing" }),
+      ).resolves.toBeNull();
+    });
+  });
+
+  describe("updateOwnProfileImageByUserId", () => {
+    it("atomically stores new profileImage key, returns previous value on replacement, and returns null for missing user", async () => {
+      const user = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("img"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("img"),
+        displayName: "Image User",
+      });
+      trackUserId(user.userId);
+
+      const firstKey = `public/users/${user.userId}/first-avatar.webp`;
+      const secondKey = `public/users/${user.userId}/second-avatar.png`;
+
+      const initialResult = await repository.updateOwnProfileImageByUserId(
+        user.userId,
+        firstKey,
+      );
+      expect(initialResult).not.toBeNull();
+      expect(initialResult?.previousProfileImage).toBeNull();
+      expect(initialResult?.profile.profileImage).toBe(firstKey);
+
+      const replacedResult = await repository.updateOwnProfileImageByUserId(
+        user.userId,
+        secondKey,
+      );
+      expect(replacedResult).not.toBeNull();
+      expect(replacedResult?.previousProfileImage).toBe(firstKey);
+      expect(replacedResult?.profile.profileImage).toBe(secondKey);
+
+      const persisted = await repository.findOwnProfileByUserId(user.userId);
+      expect(persisted?.profileImage).toBe(secondKey);
+
+      await expect(
+        repository.updateOwnProfileImageByUserId(randomUUID(), firstKey),
+      ).resolves.toBeNull();
+
+      const keyA = `public/users/${user.userId}/concurrent-a.webp`;
+      const keyB = `public/users/${user.userId}/concurrent-b.webp`;
+      const [resA, resB] = await Promise.all([
+        repository.updateOwnProfileImageByUserId(user.userId, keyA),
+        repository.updateOwnProfileImageByUserId(user.userId, keyB),
+      ]);
+      const finalProfile = await repository.findOwnProfileByUserId(user.userId);
+      expect([keyA, keyB]).toContain(finalProfile?.profileImage);
+      const returnedPrevious = [
+        resA?.previousProfileImage,
+        resB?.previousProfileImage,
+      ].sort();
+      const nonFinalKey = finalProfile?.profileImage === keyA ? keyB : keyA;
+      expect(returnedPrevious).toEqual([nonFinalKey, secondKey].sort());
+    });
+  });
+
+  describe("deactivateOwnAccount", () => {
+    it("transitions verified ACTIVE user to INACTIVE while preserving audit fields and enforces status & concurrency guards", async () => {
+      const verifiedAt = new Date("2026-12-10T08:05:00.000Z");
+      const activeUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("deact-active"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("deact_active"),
+        displayName: "Active User",
+      });
+      trackUserId(activeUser.userId);
+      await repository.activatePendingUser(activeUser.userId, verifiedAt);
+
+      // Concurrent deactivation: strictly one succeeds and one rejects with AccountInactiveException
+      const [attempt1, attempt2] = await Promise.allSettled([
+        repository.deactivateOwnAccount(activeUser.userId),
+        repository.deactivateOwnAccount(activeUser.userId),
+      ]);
+
+      const fulfilled = [attempt1, attempt2].filter(
+        (r) => r.status === "fulfilled",
+      );
+      const rejected = [attempt1, attempt2].filter(
+        (r): r is PromiseRejectedResult => r.status === "rejected",
+      );
+
+      expect(fulfilled).toHaveLength(1);
+      expect(fulfilled[0]?.value).toEqual({
+        userId: activeUser.userId,
+        status: AccountStatus.INACTIVE,
+      });
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]?.reason).toBeInstanceOf(AccountInactiveException);
+
+      // Preserves emailVerifiedAt and persists INACTIVE status
+      const reloaded = await repository.findById(activeUser.userId);
+      expect(reloaded?.status).toBe(AccountStatus.INACTIVE);
+      expect(reloaded?.emailVerifiedAt).toEqual(verifiedAt);
+
+      // Repeated deactivation stays rejected
+      await expect(
+        repository.deactivateOwnAccount(activeUser.userId),
+      ).rejects.toBeInstanceOf(AccountInactiveException);
+
+      // Pending verification rejected
+      const pendingUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("deact-pend"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("deact_pend"),
+        displayName: "Pending User",
+      });
+      trackUserId(pendingUser.userId);
+      await expect(
+        repository.deactivateOwnAccount(pendingUser.userId),
+      ).rejects.toBeInstanceOf(AccountNotVerifiedException);
+
+      // Blocked account rejected
+      await repository.activatePendingUser(pendingUser.userId, verifiedAt);
+      await prismaService.user.update({
+        where: { id: pendingUser.userId },
+        data: {
+          status: PrismaAccountStatus.BLOCKED,
+          blockedAt: new Date("2026-12-12T00:00:00.000Z"),
+        },
+      });
+      await expect(
+        repository.deactivateOwnAccount(pendingUser.userId),
+      ).rejects.toBeInstanceOf(AccountSuspendedException);
+
+      // Pending erasure account rejected with AccountErasurePendingException
+      await prismaService.user.update({
+        where: { id: pendingUser.userId },
+        data: {
+          status: PrismaAccountStatus.INACTIVE,
+          erasureRequestedAt: new Date(),
+          erasureScheduledAt: new Date(Date.now() + 30 * 86_400_000),
+          erasureCompletedAt: null,
+        },
+      });
+      await expect(
+        repository.deactivateOwnAccount(pendingUser.userId),
+      ).rejects.toBeInstanceOf(AccountErasurePendingException);
+
+      // Non-existent user rejected cleanly
+      await expect(
+        repository.deactivateOwnAccount(randomUUID()),
+      ).rejects.toBeInstanceOf(AccessTokenUnauthorizedException);
+    });
+  });
+
+  describe("requestAccountErasure", () => {
+    it("initiates 30-day erasure schedule atomically, preserves verifiedAt, and blocks concurrent/invalid requests", async () => {
+      const verifiedAt = new Date("2026-12-10T08:05:00.000Z");
+      const requestedAt = new Date("2026-12-28T04:30:00.000Z");
+      const scheduledAt = new Date("2027-01-27T04:30:00.000Z");
+
+      const activeUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("erase-active"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("erase_active"),
+        displayName: "Erasure User",
+      });
+      trackUserId(activeUser.userId);
+      await repository.activatePendingUser(activeUser.userId, verifiedAt);
+
+      // Concurrent erasure requests: strictly one succeeds and one rejects with AccountErasurePendingException
+      const [attempt1, attempt2] = await Promise.allSettled([
+        repository.requestAccountErasure({
+          userId: activeUser.userId,
+          requestedAt,
+          scheduledAt,
+        }),
+        repository.requestAccountErasure({
+          userId: activeUser.userId,
+          requestedAt,
+          scheduledAt,
+        }),
+      ]);
+
+      const fulfilled = [attempt1, attempt2].filter(
+        (r) => r.status === "fulfilled",
+      );
+      const rejected = [attempt1, attempt2].filter(
+        (r): r is PromiseRejectedResult => r.status === "rejected",
+      );
+
+      expect(fulfilled).toHaveLength(1);
+      expect(fulfilled[0]?.value).toEqual({
+        userId: activeUser.userId,
+        status: AccountStatus.INACTIVE,
+        erasureRequestedAt: requestedAt,
+        erasureScheduledAt: scheduledAt,
+      });
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]?.reason).toBeInstanceOf(
+        AccountErasurePendingException,
+      );
+
+      const reloaded = await repository.findById(activeUser.userId);
+      expect(reloaded?.status).toBe(AccountStatus.INACTIVE);
+      expect(reloaded?.emailVerifiedAt).toEqual(verifiedAt);
+      expect(reloaded?.erasureRequestedAt).toEqual(requestedAt);
+      expect(reloaded?.erasureScheduledAt).toEqual(scheduledAt);
+      expect(reloaded?.erasureCancelledAt).toBeNull();
+      expect(reloaded?.erasureCompletedAt).toBeNull();
+
+      // Already INACTIVE user (no pending erasure) rejected
+      const inactiveUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("erase-inact"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("erase_inact"),
+        displayName: "Inactive User",
+      });
+      trackUserId(inactiveUser.userId);
+      await repository.activatePendingUser(inactiveUser.userId, verifiedAt);
+      await repository.deactivateOwnAccount(inactiveUser.userId);
+      await expect(
+        repository.requestAccountErasure({
+          userId: inactiveUser.userId,
+          requestedAt,
+          scheduledAt,
+        }),
+      ).rejects.toBeInstanceOf(AccountInactiveException);
+
+      // BLOCKED user rejected
+      await prismaService.user.update({
+        where: { id: inactiveUser.userId },
+        data: {
+          status: PrismaAccountStatus.BLOCKED,
+          blockedAt: new Date("2026-12-12T00:00:00.000Z"),
+        },
+      });
+      await expect(
+        repository.requestAccountErasure({
+          userId: inactiveUser.userId,
+          requestedAt,
+          scheduledAt,
+        }),
+      ).rejects.toBeInstanceOf(AccountSuspendedException);
+
+      // Unverified user rejected
+      const pendingUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("erase-pend"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("erase_pend"),
+        displayName: "Pending User",
+      });
+      trackUserId(pendingUser.userId);
+      await expect(
+        repository.requestAccountErasure({
+          userId: pendingUser.userId,
+          requestedAt,
+          scheduledAt,
+        }),
+      ).rejects.toBeInstanceOf(AccountNotVerifiedException);
+
+      // Missing user rejected
+      await expect(
+        repository.requestAccountErasure({
+          userId: randomUUID(),
+          requestedAt,
+          scheduledAt,
+        }),
+      ).rejects.toBeInstanceOf(AccessTokenUnauthorizedException);
+    });
+  });
+
+  describe("findErasureStatusByUserId", () => {
+    it("reads exact erasure timestamps across PENDING, CANCELLED, and COMPLETED states and returns null when missing", async () => {
+      const verifiedAt = new Date("2026-12-10T08:05:00.000Z");
+      const requestedAt = new Date("2026-12-15T10:00:00.000Z");
+      const scheduledAt = new Date("2027-01-14T10:00:00.000Z");
+      const cancelledAt = new Date("2026-12-16T11:00:00.000Z");
+      const completedAt = new Date("2027-01-15T00:00:00.000Z");
+
+      const created = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("erase-status"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("erase_status"),
+        displayName: "Status User",
+      });
+      trackUserId(created.userId);
+      await repository.activatePendingUser(created.userId, verifiedAt);
+      await repository.requestAccountErasure({
+        userId: created.userId,
+        requestedAt,
+        scheduledAt,
+      });
+
+      await expect(
+        repository.findErasureStatusByUserId(created.userId),
+      ).resolves.toEqual({
+        erasureRequestedAt: requestedAt,
+        erasureScheduledAt: scheduledAt,
+        erasureCancelledAt: null,
+        erasureCompletedAt: null,
+      });
+
+      await prismaService.user.update({
+        where: { id: created.userId },
+        data: {
+          status: PrismaAccountStatus.ACTIVE,
+          erasureScheduledAt: null,
+          erasureCancelledAt: cancelledAt,
+        },
+      });
+      await expect(
+        repository.findErasureStatusByUserId(created.userId),
+      ).resolves.toEqual({
+        erasureRequestedAt: requestedAt,
+        erasureScheduledAt: null,
+        erasureCancelledAt: cancelledAt,
+        erasureCompletedAt: null,
+      });
+
+      await prismaService.user.update({
+        where: { id: created.userId },
+        data: {
+          status: PrismaAccountStatus.INACTIVE,
+          erasureScheduledAt: scheduledAt,
+          erasureCancelledAt: null,
+          erasureCompletedAt: completedAt,
+        },
+      });
+      await expect(
+        repository.findErasureStatusByUserId(created.userId),
+      ).resolves.toEqual({
+        erasureRequestedAt: requestedAt,
+        erasureScheduledAt: scheduledAt,
+        erasureCancelledAt: null,
+        erasureCompletedAt: completedAt,
+      });
+
+      await expect(
+        repository.findErasureStatusByUserId(randomUUID()),
+      ).resolves.toBeNull();
+    });
+  });
+
+  describe("cancelAccountErasure", () => {
+    it("restores ACTIVE cleanly, preserves BLOCKED status & audit fields, and enforces grace-period & concurrency checks", async () => {
+      const verifiedAt = new Date("2026-12-10T08:05:00.000Z");
+      const requestedAt = new Date("2026-12-15T10:00:00.000Z");
+      const scheduledAt = new Date("2027-01-14T10:00:00.000Z");
+      const cancelledAt = new Date("2026-12-20T12:00:00.000Z");
+
+      const activeUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("cancel-ok"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("cancel_ok"),
+        displayName: "Cancel User",
+      });
+      trackUserId(activeUser.userId);
+      await repository.activatePendingUser(activeUser.userId, verifiedAt);
+      await repository.requestAccountErasure({
+        userId: activeUser.userId,
+        requestedAt,
+        scheduledAt,
+      });
+
+      // Concurrent cancellation attempts: strictly one succeeds and one rejects with 409 ERASURE_CANCELLATION_EXPIRED
+      const [c1, c2] = await Promise.allSettled([
+        repository.cancelAccountErasure({
+          userId: activeUser.userId,
+          cancelledAt,
+        }),
+        repository.cancelAccountErasure({
+          userId: activeUser.userId,
+          cancelledAt,
+        }),
+      ]);
+
+      const fulfilled = [c1, c2].filter((r) => r.status === "fulfilled");
+      const rejected = [c1, c2].filter(
+        (r): r is PromiseRejectedResult => r.status === "rejected",
+      );
+
+      expect(fulfilled).toHaveLength(1);
+      expect(fulfilled[0]?.value).toEqual({
+        userId: activeUser.userId,
+        accountStatus: AccountStatus.ACTIVE,
+        erasureCancelledAt: cancelledAt,
+      });
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]?.reason).toBeInstanceOf(
+        ErasureCancellationExpiredException,
+      );
+
+      const reloadedActive = await repository.findById(activeUser.userId);
+      expect(reloadedActive?.status).toBe(AccountStatus.ACTIVE);
+      expect(reloadedActive?.emailVerifiedAt).toEqual(verifiedAt);
+      expect(reloadedActive?.erasureRequestedAt).toEqual(requestedAt);
+      expect(reloadedActive?.erasureScheduledAt).toBeNull();
+      expect(reloadedActive?.erasureCancelledAt).toEqual(cancelledAt);
+      expect(reloadedActive?.erasureCompletedAt).toBeNull();
+
+      // Administratively BLOCKED user cancels erasure but stays BLOCKED with moderation fields preserved
+      const blockedUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("cancel-blk"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("cancel_blk"),
+        displayName: "Blocked Cancel User",
+      });
+      trackUserId(blockedUser.userId);
+      await repository.activatePendingUser(blockedUser.userId, verifiedAt);
+      await repository.requestAccountErasure({
+        userId: blockedUser.userId,
+        requestedAt,
+        scheduledAt,
+      });
+      const blockedAt = new Date("2026-12-16T00:00:00.000Z");
+      await prismaService.user.update({
+        where: { id: blockedUser.userId },
+        data: {
+          status: PrismaAccountStatus.BLOCKED,
+          blockedAt,
+        },
+      });
+
+      await expect(
+        repository.cancelAccountErasure({
+          userId: blockedUser.userId,
+          cancelledAt,
+        }),
+      ).resolves.toEqual({
+        userId: blockedUser.userId,
+        accountStatus: AccountStatus.BLOCKED,
+        erasureCancelledAt: cancelledAt,
+      });
+
+      const reloadedBlocked = await repository.findById(blockedUser.userId);
+      expect(reloadedBlocked?.status).toBe(AccountStatus.BLOCKED);
+      expect(reloadedBlocked?.blockedAt).toEqual(blockedAt);
+      expect(reloadedBlocked?.erasureCancelledAt).toEqual(cancelledAt);
+      expect(reloadedBlocked?.erasureScheduledAt).toBeNull();
+
+      // Expired grace period rejected with 409
+      await expect(
+        repository.cancelAccountErasure({
+          userId: blockedUser.userId,
+          cancelledAt,
+        }),
+      ).rejects.toBeInstanceOf(ErasureCancellationExpiredException);
+
+      const expiredUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("cancel-exp"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("cancel_exp"),
+        displayName: "Expired Cancel User",
+      });
+      trackUserId(expiredUser.userId);
+      await repository.activatePendingUser(expiredUser.userId, verifiedAt);
+      await repository.requestAccountErasure({
+        userId: expiredUser.userId,
+        requestedAt,
+        scheduledAt,
+      });
+      await expect(
+        repository.cancelAccountErasure({
+          userId: expiredUser.userId,
+          cancelledAt: new Date(scheduledAt.getTime() + 1_000),
+        }),
+      ).rejects.toBeInstanceOf(ErasureCancellationExpiredException);
+
+      // Missing user rejected with 401 VerificationTokenInvalidException
+      await expect(
+        repository.cancelAccountErasure({
+          userId: randomUUID(),
+          cancelledAt,
+        }),
+      ).rejects.toBeInstanceOf(VerificationTokenInvalidException);
+
+      // Failed pre-commit confirmReservation rolls back transaction cleanly without altering PostgreSQL
+      const rollbackUser = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("cancel-rb"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("cancel_rb"),
+        displayName: "Rollback Cancel User",
+      });
+      trackUserId(rollbackUser.userId);
+      await repository.activatePendingUser(rollbackUser.userId, verifiedAt);
+      await repository.requestAccountErasure({
+        userId: rollbackUser.userId,
+        requestedAt,
+        scheduledAt,
+      });
+
+      await expect(
+        repository.cancelAccountErasure({
+          userId: rollbackUser.userId,
+          cancelledAt,
+          confirmReservation: () => Promise.resolve(false),
+        }),
+      ).rejects.toBeInstanceOf(VerificationTokenInvalidException);
+
+      const unchanged = await repository.findById(rollbackUser.userId);
+      expect(unchanged?.status).toBe(AccountStatus.INACTIVE);
+      expect(unchanged?.erasureCancelledAt).toBeNull();
+      expect(unchanged?.erasureScheduledAt).toEqual(scheduledAt);
+
+      // Server-side PG idle_in_transaction_session_timeout (4000ms) aborts a stalled transaction before the 15s Redis lease expires
+      await expect(
+        repository.cancelAccountErasure({
+          userId: rollbackUser.userId,
+          cancelledAt,
+          confirmReservation: () =>
+            new Promise((resolve) =>
+              setTimeout(() => resolve(true), 4_500),
+            ),
+        }),
+      ).rejects.toThrow();
+
+      const stillUnchanged = await repository.findById(rollbackUser.userId);
+      expect(stillUnchanged?.status).toBe(AccountStatus.INACTIVE);
+      expect(stillUnchanged?.erasureCancelledAt).toBeNull();
+      expect(stillUnchanged?.erasureScheduledAt).toEqual(scheduledAt);
     });
   });
 });

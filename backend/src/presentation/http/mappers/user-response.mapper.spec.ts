@@ -212,4 +212,117 @@ describe("UserResponseMapper", () => {
     );
     expect(visible.lastSeenAt).toBe("2026-12-14T09:20:00.000Z");
   });
+
+  it("maps own UserProfileEntity via toOwnProfileResponse with YYYY-MM-DD dateOfBirth, nullable fields, and without internal/sensitive fields", () => {
+    const full = UserResponseMapper.toOwnProfileResponse(profileEntity);
+
+    expect(full).toEqual({
+      id: "profile-uuid-1",
+      userName: "rahul_kerala",
+      displayName: "Rahul Menon",
+      phoneNo: "+919876543210",
+      dateOfBirth: "2001-05-14",
+      profileImage: "https://cdn.trytrial.app/avatars/rahul.png",
+      bio: "Midfielder from Kochi",
+      location: "Ernakulam, Kerala",
+      showOnlineStatus: true,
+      lastSeenAt: "2026-12-14T09:20:00.000Z",
+    });
+    expect("userId" in full).toBe(false);
+    expect("createdAt" in full).toBe(false);
+    expect("updatedAt" in full).toBe(false);
+    expect("passwordHash" in full).toBe(false);
+
+    const nullableOwn = UserResponseMapper.toOwnProfileResponse({
+      ...profileEntity,
+      phoneNo: null,
+      dateOfBirth: null,
+      profileImage: null,
+      bio: null,
+      location: null,
+      showOnlineStatus: false,
+      lastSeenAt: null,
+    });
+    expect(nullableOwn).toEqual({
+      id: "profile-uuid-1",
+      userName: "rahul_kerala",
+      displayName: "Rahul Menon",
+      phoneNo: null,
+      dateOfBirth: null,
+      profileImage: null,
+      bio: null,
+      location: null,
+      showOnlineStatus: false,
+      lastSeenAt: null,
+    });
+
+    // Public profile mapper continues to exclude private fields
+    const publicProfile = UserResponseMapper.toProfileResponse(profileEntity);
+    expect("phoneNo" in publicProfile).toBe(false);
+    expect("dateOfBirth" in publicProfile).toBe(false);
+  });
+
+  it("resolves stored S3 object keys against STORAGE_PUBLIC_BASE_URL, preserves legacy HTTPS URLs, and hides private keys", () => {
+    const keyProfile = {
+      ...profileEntity,
+      profileImage: "public/users/user-uuid-1/avatar.webp",
+    };
+
+    expect(
+      UserResponseMapper.toOwnProfileResponse(
+        keyProfile,
+        "https://trytrial-dev-public.s3.us-east-1.amazonaws.com/",
+      ).profileImage,
+    ).toBe(
+      "https://trytrial-dev-public.s3.us-east-1.amazonaws.com/public/users/user-uuid-1/avatar.webp",
+    );
+
+    expect(
+      UserResponseMapper.toCurrentUserResponse(
+        {
+          id: "user-uuid-1",
+          email: "rahul@example.com",
+          role: UserRole.USER,
+          status: AccountStatus.ACTIVE,
+          emailVerifiedAt,
+          blockedAt: null,
+          erasureRequestedAt: null,
+          erasureScheduledAt: null,
+          erasureCancelledAt: null,
+          erasureCompletedAt: null,
+          createdAt,
+          updatedAt,
+          profile: keyProfile,
+        },
+        "https://cdn.trytrial.dev",
+      ).profile?.profileImageUrl,
+    ).toBe("https://cdn.trytrial.dev/public/users/user-uuid-1/avatar.webp");
+
+    expect(
+      UserResponseMapper.toOwnProfileResponse(
+        profileEntity,
+        "https://cdn.trytrial.dev",
+      ).profileImage,
+    ).toBe("https://cdn.trytrial.app/avatars/rahul.png");
+
+    expect(
+      UserResponseMapper.toOwnProfileResponse(
+        {
+          ...profileEntity,
+          profileImage: "PRIVATE/manager-proofs/secret.pdf",
+        },
+        "https://cdn.trytrial.dev",
+      ).profileImage,
+    ).toBeNull();
+
+    expect(
+      UserResponseMapper.toOwnProfileResponse(
+        {
+          ...profileEntity,
+          profileImage: "Staging/users/user-uuid-1/tmp.jpg",
+        },
+        "https://cdn.trytrial.dev",
+      ).profileImage,
+    ).toBeNull();
+  });
 });

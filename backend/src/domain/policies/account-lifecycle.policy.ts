@@ -19,6 +19,41 @@ export interface AccountLoginLifecycleSnapshot
   emailVerifiedAt: Date | null;
 }
 
+export const ACCOUNT_ERASURE_GRACE_PERIOD_DAYS = 30;
+export const ACCOUNT_ERASURE_GRACE_PERIOD_MS =
+  ACCOUNT_ERASURE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
+
+export type ErasureLifecycleStatus = "PENDING" | "CANCELLED" | "COMPLETED";
+
+export interface AccountErasureTimestampsSnapshot {
+  erasureRequestedAt: Date | null;
+  erasureScheduledAt: Date | null;
+  erasureCancelledAt: Date | null;
+  erasureCompletedAt: Date | null;
+}
+
+export function resolveAccountErasureStatus(
+  snapshot: AccountErasureTimestampsSnapshot,
+): ErasureLifecycleStatus | null {
+  if (snapshot.erasureCompletedAt !== null) {
+    return "COMPLETED";
+  }
+
+  if (snapshot.erasureCancelledAt !== null) {
+    return "CANCELLED";
+  }
+
+  if (snapshot.erasureRequestedAt !== null) {
+    return "PENDING";
+  }
+
+  return null;
+}
+
+export function computeErasureScheduledAt(requestedAt: Date): Date {
+  return new Date(requestedAt.getTime() + ACCOUNT_ERASURE_GRACE_PERIOD_MS);
+}
+
 /**
  * Enforces that an account is neither blocked nor inactive (distinguishing an
  * active 30-day erasure grace period from permanent inactivity).

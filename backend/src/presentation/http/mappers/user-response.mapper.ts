@@ -1,9 +1,20 @@
+import { resolvePublicMediaUrl } from "../../../application/uploads/upload-policy";
 import type {
   UserEntity,
   UserProfileEntity,
 } from "../../../domain/entities/user.entity";
 import { AccountStatus } from "../../../domain/enums/account-status.enum";
 import { UserRole } from "../../../domain/enums/user-role.enum";
+import type { OwnUserProfileResponseDto } from "../dto/own-user-profile-response.dto";
+
+export type { OwnUserProfileResponseDto };
+
+function formatDateOnly(date: Date): string {
+  const year = String(date.getUTCFullYear()).padStart(4, "0");
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 export interface UserProfileResponseDto {
   id: string;
@@ -63,7 +74,10 @@ export class UserResponseMapper {
     };
   }
 
-  static toCurrentUserResponse(entity: UserEntity): CurrentUserResponseDto {
+  static toCurrentUserResponse(
+    entity: UserEntity,
+    storagePublicBaseUrl?: string | null,
+  ): CurrentUserResponseDto {
     return {
       id: entity.id,
       email: entity.email,
@@ -76,7 +90,10 @@ export class UserResponseMapper {
         ? {
             userName: entity.profile.userName,
             displayName: entity.profile.displayName,
-            profileImageUrl: entity.profile.profileImage,
+            profileImageUrl: resolvePublicMediaUrl(
+              entity.profile.profileImage,
+              storagePublicBaseUrl,
+            ),
             location: entity.profile.location,
             showOnlineStatus: entity.profile.showOnlineStatus,
           }
@@ -88,7 +105,10 @@ export class UserResponseMapper {
 
   static toProfileResponse(
     profile: UserProfileEntity,
-    options?: { maskLastSeenWhenHidden?: boolean },
+    options?: {
+      maskLastSeenWhenHidden?: boolean;
+      storagePublicBaseUrl?: string | null;
+    },
   ): UserProfileResponseDto {
     const canExposeLastSeen =
       options?.maskLastSeenWhenHidden !== true || profile.showOnlineStatus;
@@ -97,7 +117,10 @@ export class UserResponseMapper {
       id: profile.id,
       userName: profile.userName,
       displayName: profile.displayName,
-      profileImage: profile.profileImage,
+      profileImage: resolvePublicMediaUrl(
+        profile.profileImage,
+        options?.storagePublicBaseUrl,
+      ),
       bio: profile.bio,
       location: profile.location,
       showOnlineStatus: profile.showOnlineStatus,
@@ -105,6 +128,29 @@ export class UserResponseMapper {
         canExposeLastSeen && profile.lastSeenAt
           ? profile.lastSeenAt.toISOString()
           : null,
+    };
+  }
+
+  static toOwnProfileResponse(
+    profile: UserProfileEntity,
+    storagePublicBaseUrl?: string | null,
+  ): OwnUserProfileResponseDto {
+    return {
+      id: profile.id,
+      userName: profile.userName,
+      displayName: profile.displayName,
+      phoneNo: profile.phoneNo,
+      dateOfBirth: profile.dateOfBirth
+        ? formatDateOnly(profile.dateOfBirth)
+        : null,
+      profileImage: resolvePublicMediaUrl(
+        profile.profileImage,
+        storagePublicBaseUrl,
+      ),
+      bio: profile.bio,
+      location: profile.location,
+      showOnlineStatus: profile.showOnlineStatus,
+      lastSeenAt: profile.lastSeenAt ? profile.lastSeenAt.toISOString() : null,
     };
   }
 }

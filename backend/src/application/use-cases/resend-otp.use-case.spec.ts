@@ -32,6 +32,9 @@ describe("ResendOtpUseCase", () => {
   beforeEach(() => {
     userRepository = {
       findById: jest.fn(),
+      findOwnProfileByUserId: jest.fn(),
+      updateOwnProfileByUserId: jest.fn(),
+      updateOwnProfileImageByUserId: jest.fn(),
       existsByEmail: jest.fn(),
       existsByUserName: jest.fn(),
       createPendingUserWithProfile: jest.fn(),

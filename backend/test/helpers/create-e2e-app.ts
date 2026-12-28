@@ -11,15 +11,28 @@ import {
   EMAIL_SENDER,
 } from "../../src/application/interfaces/email-sender.interface";
 import {
+  ERASURE_ACTION_TOKEN_STORE,
+} from "../../src/application/interfaces/erasure-action-token-store.interface";
+import {
+  FILE_STORAGE_SERVICE,
+} from "../../src/application/interfaces/file-storage-service.interface";
+import {
+  UPLOAD_TOKEN_STORE,
+} from "../../src/application/interfaces/upload-token-store.interface";
+import {
   PASSWORD_RESET_STORE,
 } from "../../src/application/interfaces/password-reset-store.interface";
 import {
   VERIFICATION_STORE,
 } from "../../src/application/interfaces/verification-store.interface";
+import { ACCOUNT_LIFECYCLE_REPOSITORY } from "../../src/domain/repositories/account-lifecycle.repository.interface";
 import { USER_REPOSITORY } from "../../src/domain/repositories/user.repository.interface";
 import { FakeEmailSender } from "../fakes/fake-email.sender";
+import { FakeFileStorageService } from "../fakes/fake-file-storage.service";
 import { InMemoryAuthSessionStore } from "../fakes/in-memory-auth-session.store";
+import { InMemoryErasureActionTokenStore } from "../fakes/in-memory-erasure-action-token.store";
 import { InMemoryPasswordResetStore } from "../fakes/in-memory-password-reset.store";
+import { InMemoryUploadTokenStore } from "../fakes/in-memory-upload-token.store";
 import { InMemoryUserRepository } from "../fakes/in-memory-user.repository";
 import { InMemoryVerificationStore } from "../fakes/in-memory-verification.store";
 
@@ -35,6 +48,13 @@ export const E2E_TEST_CONFIG = {
   JWT_ACCESS_EXPIRES_IN: "15m",
   JWT_REFRESH_EXPIRES_IN: "7d",
   PASSWORD_RESET_TTL_SECONDS: "900",
+  STORAGE_REGION: "us-east-1",
+  STORAGE_PUBLIC_BUCKET: "trytrial-test-public",
+  STORAGE_PRIVATE_BUCKET: "trytrial-test-private",
+  STORAGE_PUBLIC_BASE_URL:
+    "https://trytrial-test-public.s3.us-east-1.amazonaws.com",
+  UPLOAD_TOKEN_SECRET:
+    "e2e-test-upload-token-secret-min-32-characters-long-3333",
 } as const;
 
 export interface CreateE2eAppOptions {
@@ -45,6 +65,9 @@ export interface CreateE2eAppOptions {
   authSessionStore?: InMemoryAuthSessionStore;
   passwordResetStore?: InMemoryPasswordResetStore;
   emailSender?: FakeEmailSender;
+  fileStorageService?: FakeFileStorageService;
+  uploadTokenStore?: InMemoryUploadTokenStore;
+  erasureActionTokenStore?: InMemoryErasureActionTokenStore;
   configureBuilder?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
 }
 
@@ -56,6 +79,9 @@ export interface E2eAppContext {
   authSessionStore: InMemoryAuthSessionStore;
   passwordResetStore: InMemoryPasswordResetStore;
   emailSender: FakeEmailSender;
+  fileStorageService: FakeFileStorageService;
+  uploadTokenStore: InMemoryUploadTokenStore;
+  erasureActionTokenStore: InMemoryErasureActionTokenStore;
   configValues: Record<string, string | undefined>;
 }
 
@@ -70,6 +96,12 @@ export async function createE2eApp(
   const passwordResetStore =
     options.passwordResetStore ?? new InMemoryPasswordResetStore();
   const emailSender = options.emailSender ?? new FakeEmailSender();
+  const fileStorageService =
+    options.fileStorageService ?? new FakeFileStorageService();
+  const uploadTokenStore =
+    options.uploadTokenStore ?? new InMemoryUploadTokenStore();
+  const erasureActionTokenStore =
+    options.erasureActionTokenStore ?? new InMemoryErasureActionTokenStore();
 
   const configValues: Record<string, string | undefined> = {
     ...E2E_TEST_CONFIG,
@@ -88,6 +120,8 @@ export async function createE2eApp(
     })
     .overrideProvider(USER_REPOSITORY)
     .useValue(userRepository)
+    .overrideProvider(ACCOUNT_LIFECYCLE_REPOSITORY)
+    .useValue(userRepository)
     .overrideProvider(VERIFICATION_STORE)
     .useValue(verificationStore)
     .overrideProvider(AUTH_SESSION_STORE)
@@ -95,7 +129,13 @@ export async function createE2eApp(
     .overrideProvider(PASSWORD_RESET_STORE)
     .useValue(passwordResetStore)
     .overrideProvider(EMAIL_SENDER)
-    .useValue(emailSender);
+    .useValue(emailSender)
+    .overrideProvider(FILE_STORAGE_SERVICE)
+    .useValue(fileStorageService)
+    .overrideProvider(UPLOAD_TOKEN_STORE)
+    .useValue(uploadTokenStore)
+    .overrideProvider(ERASURE_ACTION_TOKEN_STORE)
+    .useValue(erasureActionTokenStore);
 
   if (options.configureBuilder) {
     builder = options.configureBuilder(builder);
@@ -114,6 +154,9 @@ export async function createE2eApp(
     authSessionStore,
     passwordResetStore,
     emailSender,
+    fileStorageService,
+    uploadTokenStore,
+    erasureActionTokenStore,
     configValues,
   };
 }

@@ -46,6 +46,7 @@ import {
   RefreshTokenInvalidException,
   RefreshTokenReuseDetectedException,
 } from "../../../domain/exceptions/domain.exception";
+import { resolveStoragePublicBaseUrl } from "../../../infrastructure/storage/storage-config.util";
 import { ForgotPasswordRequestDto } from "../dto/forgot-password-request.dto";
 import { LoginRequestDto } from "../dto/login-request.dto";
 import { RegisterRequestDto } from "../dto/register-request.dto";
@@ -288,7 +289,10 @@ export class AuthController {
 
     const userEntity = await this.getCurrentUserUseCase.execute({ userId });
     return this.buildEnvelope(
-      UserResponseMapper.toCurrentUserResponse(userEntity),
+      UserResponseMapper.toCurrentUserResponse(
+        userEntity,
+        resolveStoragePublicBaseUrl(this.configService),
+      ),
       request,
     );
   }

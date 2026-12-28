@@ -34,8 +34,7 @@ The objective is to establish a reliable, secure and repeatable deployment proce
 | CI/CD | GitHub Actions |
 | Logging | Pino, Grafana Loki |
 | Monitoring | Prometheus, Grafana |
-| Local Object Storage | MinIO |
-| Staging/Production Storage | AWS S3 |
+| Object Storage | AWS S3 (separate development, staging, and production buckets) |
 | Email Delivery | Nodemailer with SMTP |
 
 ---
@@ -48,7 +47,7 @@ The following infrastructure services are required by the TryTrial architecture.
 |---|---|---|
 | PostgreSQL (Neon) | Primary relational database through Prisma ORM | Apply production migrations using `prisma migrate deploy`. Include custom SQL migrations for partial unique indexes. |
 | Redis | OTP hashes, cooldowns, refresh token families, revocation flags and BullMQ queues | Must remain reachable by the NestJS backend. Staging and production require authentication and TLS. |
-| Object Storage | Public media and private documents | MinIO for local development; AWS S3 for staging and production. Access through an application-level storage interface. |
+| Object Storage | Public media and private documents | AWS S3 (separate buckets for development, staging, and production) behind an application-level storage interface |
 | SMTP / Email Provider | Email OTP delivery | Use Nodemailer. Inject credentials through environment variables. Email delivery must happen outside PostgreSQL transactions. |
 
 ### 3.1 PostgreSQL
@@ -94,13 +93,13 @@ Deployment requirements:
 
 ### 3.3 Object Storage
 
-TryTrial uses S3-compatible object storage through an application-level storage interface.
+TryTrial uses AWS S3 through an application-level storage interface (`IFileStorageService`) in both development and production environments, with isolated buckets per environment.
 
 | Environment | Storage Provider |
 |---|---|
-| Local | MinIO |
-| Staging | AWS S3 |
-| Production | AWS S3 |
+| Development | AWS S3 (development public & private buckets) |
+| Staging | AWS S3 (staging public & private buckets) |
+| Production | AWS S3 (production public & private buckets) |
 
 Storage responsibilities include:
 
@@ -112,12 +111,15 @@ Storage responsibilities include:
 
 Security requirements:
 
-- Keep sensitive proof documents in a private bucket.
-- Block public access and public ACLs for private documents.
-- Generate short-lived presigned URLs when authorized access is required.
-- Configure bucket CORS for presigned uploads where required.
-- Validate uploaded file types and sizes.
-- Do not expose storage credentials to the frontend.
+- Keep sensitive proof documents and temporary presigned uploads (`staging/*`) in the **private** bucket (`STORAGE_PRIVATE_BUCKET`) with public access and public ACLs blocked, and configure an S3 lifecycle rule to expire abandoned `staging/` objects (e.g., after 1 day).
+- Generate short-lived presigned POST policies (`staging/users/{userId}/{uuid}.{ext}`) targeting the private bucket for uploads, and issue short-lived presigned GET URLs for authorized private document inspection.
+- Validate uploaded file types, magic bytes, sizes, single-use `jti` upload tokens (Redis-tracked), and image dimensions server-side; re-encode sanitized images to WebP (stripping EXIF/embedded metadata) and promote server-side to immutable keys (`public/users/{userId}/{uuid}.webp`) in `STORAGE_PUBLIC_BUCKET` so browsers never have write access to public profile-image keys.
+- Configure S3 CORS on the private staging bucket allowing `POST`, `GET`, and `HEAD` from configured `FRONTEND_ORIGIN` values (presigned POST does not require `PUT`).
+- Scope backend IAM permissions with distinct bucket-level (`arn:aws:s3:::<bucket>`) and object-level (`arn:aws:s3:::<bucket>/<prefix>/*`) ARNs using valid AWS IAM actions only (note: AWS S3 `HeadObject` API calls are authorized via `s3:GetObject`; `s3:HeadObject` is not a valid IAM action):
+  - Private bucket staging & proof objects (`arn:aws:s3:::<private-bucket>/staging/users/*`, `arn:aws:s3:::<private-bucket>/private/*`): `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`.
+  - Public bucket finalized media (`arn:aws:s3:::<public-bucket>/public/*`): `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` (never grant bucket policy/administration permissions like `s3:PutBucketPolicy` or `s3:DeleteBucket` to application runtime credentials, and isolate dev vs. prod IAM credentials).
+- Configure `STORAGE_PUBLIC_BASE_URL` (S3 bucket URL or CloudFront distribution origin) so public profile/club media keys resolve consistently without storing full URLs in PostgreSQL.
+- Do not expose storage credentials or upload token secrets (`UPLOAD_TOKEN_SECRET`) to the frontend.
 - Use lifecycle rules or application cleanup jobs for approved document deletion.
 
 Manager proof documents are intended to be deleted 90 days after application resolution, subject to dispute or legal hold requirements.
@@ -148,7 +150,7 @@ Expected configuration:
 - NestJS backend runs locally.
 - PostgreSQL is provided through the development database.
 - Redis runs locally or through Docker.
-- MinIO provides local object storage.
+- AWS S3 provides object storage via environment-specific development buckets.
 - Local `.env` files provide development configuration.
 
 Local development must use test data and development credentials.
@@ -253,12 +255,14 @@ The authentication security design also requires CSRF protection using the `XSRF
 
 | Variable | Purpose |
 |---|---|
-| `STORAGE_ENDPOINT` | S3-compatible endpoint |
-| `STORAGE_REGION` | Storage region |
-| `STORAGE_ACCESS_KEY_ID` | Storage access key |
-| `STORAGE_SECRET_ACCESS_KEY` | Storage secret |
-| `STORAGE_PUBLIC_BUCKET` | Public media bucket or prefix |
-| `STORAGE_PRIVATE_BUCKET` | Private document bucket or prefix |
+| `STORAGE_REGION` | AWS S3 region (e.g. `us-east-1`) |
+| `STORAGE_ACCESS_KEY_ID` | AWS IAM access key ID (optional when using IAM roles/instance profiles) |
+| `STORAGE_SECRET_ACCESS_KEY` | AWS IAM secret access key (optional when using IAM roles/instance profiles) |
+| `STORAGE_PUBLIC_BUCKET` | Environment-specific AWS S3 public media bucket (final promoted public media) |
+| `STORAGE_PRIVATE_BUCKET` | Environment-specific AWS S3 private bucket (staging uploads & private documents; must differ from public bucket in production) |
+| `STORAGE_PUBLIC_BASE_URL` | Base public delivery URL (S3 bucket URL or CloudFront CDN origin) |
+| `UPLOAD_TOKEN_SECRET` | Dedicated secret (>= 32 chars) signing short-lived single-use `jti` upload tokens |
+| `UPLOAD_TOKEN_PREVIOUS_SECRET` | Optional prior upload-token secret (>= 32 chars) for zero-downtime key rotation |
 
 ### 5.7 Email Service
 
@@ -312,7 +316,6 @@ Expected local development services:
 - NestJS backend.
 - PostgreSQL.
 - Redis.
-- MinIO.
 
 Docker Compose can be used to start and manage local infrastructure services.
 
@@ -660,4 +663,4 @@ GOOGLE_CALLBACK_URL=http://localhost:3000/api/v1/auth/google/callback
 **Deployment Strategy:** Docker + GitHub Actions CI/CD  
 **Database:** PostgreSQL (Neon) + Prisma  
 **Cache and Queue:** Redis + BullMQ  
-**Object Storage:** MinIO (local), AWS S3 (staging/production)
+**Object Storage:** AWS S3 (separate development, staging, and production buckets)

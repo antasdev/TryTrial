@@ -103,8 +103,11 @@ export abstract class BasePrismaRepository<
 
   protected async runInTransaction<TResult>(
     operation: (tx: Prisma.TransactionClient) => Promise<TResult>,
+    options?: { maxWait?: number; timeout?: number },
   ): Promise<TResult> {
-    return this.prisma.$transaction(operation);
+    return options
+      ? this.prisma.$transaction(operation, options)
+      : this.prisma.$transaction(operation);
   }
 
   protected isUniqueConstraintError(

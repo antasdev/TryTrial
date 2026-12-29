@@ -12,6 +12,7 @@ export const DEFAULT_TEST_PASSWORD = "StrongPassword!123";
 
 export interface InMemoryStoredUser extends UserEntity {
   passwordHash: string | null;
+  blockedBy: string | null;
   linkedGoogleSub: string | null;
   profile: UserProfileEntity | null;
 }
@@ -110,6 +111,7 @@ export function buildStoredUser(
           ? new Date("2026-12-10T08:05:00.000Z")
           : null,
     blockedAt: overrides.blockedAt ?? null,
+    blockedBy: overrides.blockedBy ?? null,
     erasureRequestedAt: overrides.erasureRequestedAt ?? null,
     erasureScheduledAt: overrides.erasureScheduledAt ?? null,
     erasureCancelledAt: overrides.erasureCancelledAt ?? null,

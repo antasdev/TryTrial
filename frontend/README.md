@@ -63,6 +63,20 @@ Implemented in [`ProfileImageEditor.tsx`](./src/components/organisms/profile/Pro
 
 ---
 
+## Admin Portal & User Management (Stages 3–4)
+
+Implemented across [`src/hooks/useAdminLoginFlow.ts`](./src/hooks/useAdminLoginFlow.ts), [`src/hooks/useAdminUsers.ts`](./src/hooks/useAdminUsers.ts), [`src/services/adminUsers.service.ts`](./src/services/adminUsers.service.ts), [`src/pages/AdminLoginPage.tsx`](./src/pages/AdminLoginPage.tsx), [`src/pages/AdminDashboardPage.tsx`](./src/pages/AdminDashboardPage.tsx), [`src/pages/AdminUsersPage.tsx`](./src/pages/AdminUsersPage.tsx), [`src/components/templates/AdminPageTemplate.tsx`](./src/components/templates/AdminPageTemplate.tsx), [`src/components/molecules/admin/`](./src/components/molecules/admin/), and [`src/components/organisms/admin/`](./src/components/organisms/admin/):
+
+- **Dedicated Admin Login (`/admin/login`):** Reuses `POST /api/v1/auth/login`, `useAuthStore`, and `apiClient`. Non-admin (`USER`) credential submissions are cleared locally and revoked via `POST /api/v1/auth/logout`, returning `"This account does not have administrator access."` Already-authenticated `ADMIN` users redirect to validated internal `/admin` routes; already-authenticated `USER` accounts remain on `/admin/login` with a notice and link back to `/passport` without forced logout.
+- **Role-Based Route Guard (`AdminRoute`):** Protects `/admin` and `/admin/users`, waiting on `isRestoringSession` (and pending initial cookie restoration), redirecting unauthenticated visitors to `/admin/login`, redirecting non-admin `USER` accounts to `/passport` without logging them out, and permitting `ADMIN` sessions.
+- **Admin Dashboard (`/admin`):** Displays the signed-in administrator's identity, `Dashboard` and `User Management` (`/admin/users`) navigation, and logout returning to `/admin/login`.
+- **Admin User Management (`/admin/users`):**
+  - Integrates `GET /api/v1/admin/users` with server-side search (`q`, debounced `300 ms`), role filter (`USER` | `ADMIN`), status filter (`ACTIVE` | `INACTIVE` | `BLOCKED` | `PENDING_VERIFICATION`), sorting (`createdAt` | `status` | `role` in `asc` | `desc`), and server-side pagination (`page >= 1`, `limit` `10` | `20` | `50`, max `50`).
+  - Integrates `POST /api/v1/admin/users/:userId/suspend` (confirmation modal with optional audit `reason` validated up to `500` characters) and `POST /api/v1/admin/users/:userId/reactivate` (confirmation modal surfacing backend `422 INVALID_ACCOUNT_STATE` rules for pending verification, pending erasure, and completed erasure).
+  - Uses TanStack Query (`adminUsersKeys`) with `keepPreviousData` during pagination/filtering and invalidates cached user-list queries upon mutation success without duplicating server state in Zustand.
+
+---
+
 ## Verification & Tests
 
 ```bash

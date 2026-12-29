@@ -15,11 +15,15 @@ import {
   AccountSuspendedException,
   EmailAlreadyRegisteredException,
   ErasureCancellationExpiredException,
+  ForbiddenActionException,
   GoogleIdentityAlreadyLinkedException,
+  InvalidAccountStateException,
+  ResourceNotFoundException,
   UsernameTakenException,
   VerificationTokenInvalidException,
 } from "../../src/domain/exceptions/domain.exception";
 import { PrismaService } from "../../src/infrastructure/database/prisma/prisma.service";
+import { PrismaAdminUserRepository } from "../../src/infrastructure/repositories/prisma-admin-user.repository";
 import { PrismaUserRepository } from "../../src/infrastructure/repositories/prisma-user.repository";
 import { resolveSafePgTestEnv } from "../helpers/pg-test-env";
 
@@ -28,6 +32,7 @@ jest.setTimeout(30_000);
 describe("PrismaUserRepository (Real PostgreSQL Integration)", () => {
   let prismaService: PrismaService;
   let repository: PrismaUserRepository;
+  let adminUserRepository: PrismaAdminUserRepository;
   const createdUserIds = new Set<string>();
   const createdEmails = new Set<string>();
   const createdUserNames = new Set<string>();
@@ -64,6 +69,7 @@ describe("PrismaUserRepository (Real PostgreSQL Integration)", () => {
     prismaService.onModuleInit();
     await prismaService.$queryRaw`SELECT 1`;
     repository = new PrismaUserRepository(prismaService);
+    adminUserRepository = new PrismaAdminUserRepository(prismaService);
   });
 
   afterEach(async () => {
@@ -1361,6 +1367,197 @@ describe("PrismaUserRepository (Real PostgreSQL Integration)", () => {
       expect(stillUnchanged?.status).toBe(AccountStatus.INACTIVE);
       expect(stillUnchanged?.erasureCancelledAt).toBeNull();
       expect(stillUnchanged?.erasureScheduledAt).toEqual(scheduledAt);
+    });
+  });
+
+  describe("PrismaAdminUserRepository (Real PostgreSQL Integration)", () => {
+    it("lists filtered, searched, sorted, and paginated users safely without exposing sensitive columns", async () => {
+      const marker = randomUUID().replace(/-/g, "").slice(0, 8);
+      const adminCreated = await repository.createPendingUserWithProfile({
+        email: uniqueEmail(`adm-${marker}`),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName(`adm_${marker}`),
+        displayName: `Admin ${marker}`,
+      });
+      trackUserId(adminCreated.userId);
+      await prismaService.user.update({
+        where: { id: adminCreated.userId },
+        data: {
+          role: PrismaUserRole.ADMIN,
+          status: PrismaAccountStatus.ACTIVE,
+          emailVerifiedAt: new Date("2026-12-10T08:00:00.000Z"),
+        },
+      });
+
+      const userA = await repository.createPendingUserWithProfile({
+        email: uniqueEmail(`alpha-${marker}`),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName(`alpha_${marker}`),
+        displayName: `Alpha Striker ${marker}`,
+      });
+      trackUserId(userA.userId);
+      await repository.activatePendingUser(
+        userA.userId,
+        new Date("2026-12-11T08:00:00.000Z"),
+      );
+
+      const userB = await repository.createPendingUserWithProfile({
+        email: uniqueEmail(`beta-${marker}`),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName(`beta_${marker}`),
+        displayName: `Beta Keeper ${marker}`,
+      });
+      trackUserId(userB.userId);
+      await repository.activatePendingUser(
+        userB.userId,
+        new Date("2026-12-12T08:00:00.000Z"),
+      );
+
+      const page1 = await adminUserRepository.listUsers({
+        page: 1,
+        limit: 2,
+        search: marker,
+        sortBy: "createdAt",
+        sortOrder: "asc",
+      });
+      expect(page1.totalItems).toBe(3);
+      expect(page1.items).toHaveLength(2);
+      for (const item of page1.items) {
+        expect("passwordHash" in item).toBe(false);
+        expect(item.profile).not.toBeNull();
+      }
+
+      const filteredUsers = await adminUserRepository.listUsers({
+        page: 1,
+        limit: 20,
+        role: UserRole.USER,
+        status: AccountStatus.ACTIVE,
+        search: `keeper ${marker}`,
+        sortBy: "status",
+        sortOrder: "desc",
+      });
+      expect(filteredUsers.totalItems).toBe(1);
+      expect(filteredUsers.items[0]?.id).toBe(userB.userId);
+    });
+
+    it("enforces transactional suspend & reactivate concurrency, guards, and pending-erasure protection", async () => {
+      const verifiedAt = new Date("2026-12-10T08:05:00.000Z");
+      const adminCreated = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("pg-mod-admin"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("pg_mod_admin"),
+        displayName: "PG Mod Admin",
+      });
+      trackUserId(adminCreated.userId);
+      await prismaService.user.update({
+        where: { id: adminCreated.userId },
+        data: {
+          role: PrismaUserRole.ADMIN,
+          status: PrismaAccountStatus.ACTIVE,
+          emailVerifiedAt: verifiedAt,
+        },
+      });
+
+      const target = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("pg-mod-target"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("pg_mod_target"),
+        displayName: "PG Mod Target",
+      });
+      trackUserId(target.userId);
+      await repository.activatePendingUser(target.userId, verifiedAt);
+
+      const blockedAt = new Date("2026-12-29T06:00:00.000Z");
+
+      // Concurrent suspension: strictly one succeeds and one rejects with InvalidAccountStateException
+      const [s1, s2] = await Promise.allSettled([
+        adminUserRepository.suspendUser({
+          targetUserId: target.userId,
+          adminUserId: adminCreated.userId,
+          blockedAt,
+        }),
+        adminUserRepository.suspendUser({
+          targetUserId: target.userId,
+          adminUserId: adminCreated.userId,
+          blockedAt,
+        }),
+      ]);
+      expect(s1.status === "fulfilled" || s2.status === "fulfilled").toBe(true);
+      expect(s1.status === "rejected" || s2.status === "rejected").toBe(true);
+      const rejectedSuspend: unknown =
+        s1.status === "rejected"
+          ? s1.reason
+          : (s2 as PromiseRejectedResult).reason;
+      expect(rejectedSuspend).toBeInstanceOf(InvalidAccountStateException);
+
+      const blockedRow = await prismaService.user.findUnique({
+        where: { id: target.userId },
+        select: { status: true, blockedAt: true, blockedBy: true },
+      });
+      expect(blockedRow).toEqual({
+        status: PrismaAccountStatus.BLOCKED,
+        blockedAt,
+        blockedBy: adminCreated.userId,
+      });
+
+      // Self-suspension & ADMIN target rejected; missing rejected
+      await expect(
+        adminUserRepository.suspendUser({
+          targetUserId: adminCreated.userId,
+          adminUserId: adminCreated.userId,
+          blockedAt,
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+
+      await expect(
+        adminUserRepository.suspendUser({
+          targetUserId: randomUUID(),
+          adminUserId: adminCreated.userId,
+          blockedAt,
+        }),
+      ).rejects.toBeInstanceOf(ResourceNotFoundException);
+
+      // Reactivate clears blockedAt & blockedBy and restores ACTIVE
+      await expect(
+        adminUserRepository.reactivateUser({ targetUserId: target.userId }),
+      ).resolves.toEqual({
+        userId: target.userId,
+        status: AccountStatus.ACTIVE,
+      });
+
+      const reactivatedRow = await prismaService.user.findUnique({
+        where: { id: target.userId },
+        select: { status: true, blockedAt: true, blockedBy: true },
+      });
+      expect(reactivatedRow).toEqual({
+        status: PrismaAccountStatus.ACTIVE,
+        blockedAt: null,
+        blockedBy: null,
+      });
+
+      // Pending erasure blocks reactivation
+      const requestedAt = new Date();
+      const scheduledAt = new Date(Date.now() + 30 * 86_400_000);
+      await repository.requestAccountErasure({
+        userId: target.userId,
+        requestedAt,
+        scheduledAt,
+      });
+      await expect(
+        adminUserRepository.reactivateUser({ targetUserId: target.userId }),
+      ).rejects.toBeInstanceOf(InvalidAccountStateException);
+
+      // Unverified pending account blocks reactivation
+      const pending = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("pg-mod-pending"),
+        passwordHash: "$argon2id$hash",
+        userName: uniqueUserName("pg_mod_pending"),
+        displayName: "Pending Mod",
+      });
+      trackUserId(pending.userId);
+      await expect(
+        adminUserRepository.reactivateUser({ targetUserId: pending.userId }),
+      ).rejects.toBeInstanceOf(InvalidAccountStateException);
     });
   });
 });

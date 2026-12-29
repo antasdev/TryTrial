@@ -7,10 +7,15 @@ import {
   AccountSuspendedException,
   ErasureCancellationExpiredException,
   GoogleIdentityAlreadyLinkedException,
+  ResourceNotFoundException,
   UsernameTakenException,
   VerificationTokenInvalidException,
 } from "../../src/domain/exceptions/domain.exception";
-import { assertAccountCanLogin } from "../../src/domain/policies/account-lifecycle.policy";
+import {
+  assertAccountCanLogin,
+  assertAdminCanReactivateUser,
+  assertAdminCanSuspendUser,
+} from "../../src/domain/policies/account-lifecycle.policy";
 import type {
   AccountErasureStatusRecord,
   CancelAccountErasureInput,
@@ -20,6 +25,15 @@ import type {
   RequestAccountErasureInput,
   RequestAccountErasureResult,
 } from "../../src/domain/repositories/account-lifecycle.repository.interface";
+import type {
+  AdminListUsersFilter,
+  AdminListUsersPageResult,
+  AdminReactivateUserInput,
+  AdminReactivateUserResult,
+  AdminSuspendUserInput,
+  AdminSuspendUserResult,
+  IAdminUserRepository,
+} from "../../src/domain/repositories/admin-user.repository.interface";
 import type {
   CreateGoogleUserInput,
   CreateGoogleUserResult,
@@ -48,7 +62,8 @@ export class InMemoryUserRepository
   implements
     jest.Mocked<IUserRepository>,
     jest.Mocked<IGoogleAuthRepository>,
-    jest.Mocked<IAccountLifecycleRepository>
+    jest.Mocked<IAccountLifecycleRepository>,
+    jest.Mocked<IAdminUserRepository>
 {
   readonly usersById = new Map<string, InMemoryStoredUser>();
 
@@ -583,4 +598,146 @@ export class InMemoryUserRepository
       });
     },
   );
+
+  listUsers: jest.MockedFunction<IAdminUserRepository["listUsers"]> = jest.fn(
+    (filter: AdminListUsersFilter): Promise<AdminListUsersPageResult> => {
+      const searchLower = filter.search?.toLowerCase();
+      const filtered = Array.from(this.usersById.values()).filter((user) => {
+        if (filter.role && user.role !== filter.role) {
+          return false;
+        }
+        if (filter.status && user.status !== filter.status) {
+          return false;
+        }
+        if (searchLower) {
+          const emailMatch = user.email.toLowerCase().includes(searchLower);
+          const userNameMatch =
+            user.profile?.userName.toLowerCase().includes(searchLower) ?? false;
+          const displayNameMatch =
+            user.profile?.displayName.toLowerCase().includes(searchLower) ??
+            false;
+          if (!emailMatch && !userNameMatch && !displayNameMatch) {
+            return false;
+          }
+        }
+        return true;
+      });
+
+      const dir = filter.sortOrder === "asc" ? 1 : -1;
+      filtered.sort((a, b) => {
+        if (filter.sortBy === "status") {
+          const cmp = a.status.localeCompare(b.status) * dir;
+          if (cmp !== 0) return cmp;
+          return b.createdAt.getTime() - a.createdAt.getTime();
+        }
+        if (filter.sortBy === "role") {
+          const cmp = a.role.localeCompare(b.role) * dir;
+          if (cmp !== 0) return cmp;
+          return b.createdAt.getTime() - a.createdAt.getTime();
+        }
+        const cmp = (a.createdAt.getTime() - b.createdAt.getTime()) * dir;
+        if (cmp !== 0) return cmp;
+        return a.id.localeCompare(b.id);
+      });
+
+      const totalItems = filtered.length;
+      const start = (filter.page - 1) * filter.limit;
+      const pageItems = filtered.slice(start, start + filter.limit).map((u) => ({
+        id: u.id,
+        email: u.email,
+        role: u.role,
+        status: u.status,
+        emailVerifiedAt: u.emailVerifiedAt,
+        blockedAt: u.blockedAt,
+        blockedBy: u.blockedBy,
+        createdAt: u.createdAt,
+        profile: u.profile
+          ? {
+              userName: u.profile.userName,
+              displayName: u.profile.displayName,
+            }
+          : null,
+      }));
+
+      return Promise.resolve({
+        items: pageItems,
+        totalItems,
+      });
+    },
+  );
+
+  suspendUser: jest.MockedFunction<IAdminUserRepository["suspendUser"]> =
+    jest.fn((input: AdminSuspendUserInput): Promise<AdminSuspendUserResult> => {
+      const user = this.usersById.get(input.targetUserId);
+      if (!user) {
+        return Promise.reject(
+          new ResourceNotFoundException("User account was not found."),
+        );
+      }
+
+      try {
+        assertAdminCanSuspendUser(
+          {
+            userId: user.id,
+            role: user.role,
+            status: user.status,
+            erasureCompletedAt: user.erasureCompletedAt,
+          },
+          input.adminUserId,
+        );
+      } catch (error) {
+        return Promise.reject(
+          error instanceof Error ? error : new Error("Suspend rejected."),
+        );
+      }
+
+      user.status = AccountStatus.BLOCKED;
+      user.blockedAt = input.blockedAt;
+      user.blockedBy = input.adminUserId;
+      user.updatedAt = new Date();
+
+      return Promise.resolve({
+        userId: user.id,
+        status: AccountStatus.BLOCKED,
+        blockedAt: input.blockedAt,
+        blockedBy: input.adminUserId,
+      });
+    });
+
+  reactivateUser: jest.MockedFunction<IAdminUserRepository["reactivateUser"]> =
+    jest.fn(
+      (input: AdminReactivateUserInput): Promise<AdminReactivateUserResult> => {
+        const user = this.usersById.get(input.targetUserId);
+        if (!user) {
+          return Promise.reject(
+            new ResourceNotFoundException("User account was not found."),
+          );
+        }
+
+        try {
+          assertAdminCanReactivateUser({
+            role: user.role,
+            status: user.status,
+            emailVerifiedAt: user.emailVerifiedAt,
+            erasureRequestedAt: user.erasureRequestedAt,
+            erasureCancelledAt: user.erasureCancelledAt,
+            erasureCompletedAt: user.erasureCompletedAt,
+          });
+        } catch (error) {
+          return Promise.reject(
+            error instanceof Error ? error : new Error("Reactivate rejected."),
+          );
+        }
+
+        user.status = AccountStatus.ACTIVE;
+        user.blockedAt = null;
+        user.blockedBy = null;
+        user.updatedAt = new Date();
+
+        return Promise.resolve({
+          userId: user.id,
+          status: AccountStatus.ACTIVE,
+        });
+      },
+    );
 }

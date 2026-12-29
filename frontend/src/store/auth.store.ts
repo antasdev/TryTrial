@@ -9,6 +9,7 @@ import {
 import { authService } from '../services/auth.service';
 import {
   ACCOUNT_STATUS,
+  USER_ROLE,
   type AccountStatus,
   type CurrentUserResult,
   type LoginResult,
@@ -438,11 +439,28 @@ export const useAuthStore = create<AuthStoreState>()(
         restoreInFlightPromise = (async () => {
           try {
             const refreshed = await authService.refresh();
+            if (
+              typeof refreshed?.accessToken !== 'string' ||
+              refreshed.accessToken.length === 0 ||
+              typeof refreshed.expiresInSeconds !== 'number' ||
+              !Number.isFinite(refreshed.expiresInSeconds)
+            ) {
+              throw new Error('Malformed refresh response payload.');
+            }
             get().setAccessToken(
               refreshed.accessToken,
               refreshed.expiresInSeconds,
             );
             const me = await authService.getCurrentUser();
+            if (
+              typeof me?.id !== 'string' ||
+              me.id.length === 0 ||
+              typeof me?.email !== 'string' ||
+              me.email.length === 0 ||
+              (me?.role !== USER_ROLE.USER && me?.role !== USER_ROLE.ADMIN)
+            ) {
+              throw new Error('Malformed current user payload.');
+            }
             get().setCurrentUserProfile(me);
             set({ isRestoringSession: false, sessionInitialized: true });
             return true;
@@ -471,6 +489,55 @@ export const useAuthStore = create<AuthStoreState>()(
         resendAvailableAtMs: state.resendAvailableAtMs,
         emailVerifiedAt: state.emailVerifiedAt,
       }),
+      merge: (persistedState, currentState) => {
+        if (typeof persistedState !== 'object' || persistedState === null) {
+          return currentState;
+        }
+        const safe = persistedState as Partial<PersistedRegistrationState>;
+        // Strictly hydrate registration flow keys only; never trust persisted role, token, or auth flags.
+        return {
+          ...currentState,
+          pendingUserId:
+            typeof safe.pendingUserId === 'string' || safe.pendingUserId === null
+              ? safe.pendingUserId
+              : currentState.pendingUserId,
+          pendingEmail:
+            typeof safe.pendingEmail === 'string' || safe.pendingEmail === null
+              ? safe.pendingEmail
+              : currentState.pendingEmail,
+          accountStatus:
+            typeof safe.accountStatus === 'string' || safe.accountStatus === null
+              ? safe.accountStatus
+              : currentState.accountStatus,
+          verificationToken:
+            typeof safe.verificationToken === 'string' ||
+            safe.verificationToken === null
+              ? safe.verificationToken
+              : currentState.verificationToken,
+          verificationTokenConsumed:
+            typeof safe.verificationTokenConsumed === 'boolean'
+              ? safe.verificationTokenConsumed
+              : currentState.verificationTokenConsumed,
+          otpSentOnRegister:
+            typeof safe.otpSentOnRegister === 'boolean'
+              ? safe.otpSentOnRegister
+              : currentState.otpSentOnRegister,
+          otpExpiresAtMs:
+            typeof safe.otpExpiresAtMs === 'number' || safe.otpExpiresAtMs === null
+              ? safe.otpExpiresAtMs
+              : currentState.otpExpiresAtMs,
+          resendAvailableAtMs:
+            typeof safe.resendAvailableAtMs === 'number' ||
+            safe.resendAvailableAtMs === null
+              ? safe.resendAvailableAtMs
+              : currentState.resendAvailableAtMs,
+          emailVerifiedAt:
+            typeof safe.emailVerifiedAt === 'string' ||
+            safe.emailVerifiedAt === null
+              ? safe.emailVerifiedAt
+              : currentState.emailVerifiedAt,
+        };
+      },
     },
   ),
 );

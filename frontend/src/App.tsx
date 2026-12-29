@@ -11,6 +11,9 @@ import { Loader } from './components/atoms/Loader';
 import { SplashScreen } from './components/organisms/splash/SplashScreen';
 import { CenteredStatusTemplate } from './components/templates/CenteredStatusTemplate';
 import { AccountErasurePage } from './pages/AccountErasurePage';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { AdminLoginPage } from './pages/AdminLoginPage';
+import { AdminUsersPage } from './pages/AdminUsersPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { GoogleAuthCallbackPage } from './pages/GoogleAuthCallbackPage';
 import { LoginPage } from './pages/LoginPage';
@@ -21,6 +24,9 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { useAuthStore } from './store/auth.store';
+import { resolveSafePostLoginDestination } from './schemas/auth.schemas';
+import { readCookieValue } from './services/api';
+import { USER_ROLE } from './types/auth.types';
 
 function SessionRestoreScreen() {
   return (
@@ -54,6 +60,31 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function AdminRoute({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const isRestoringSession = useAuthStore((state) => state.isRestoringSession);
+  const sessionInitialized = useAuthStore((state) => state.sessionInitialized);
+  const currentUser = useAuthStore((state) => state.currentUser);
+
+  const isPendingInitialRestore =
+    !sessionInitialized && Boolean(readCookieValue('XSRF-TOKEN'));
+
+  if (isRestoringSession || isPendingInitialRestore) {
+    return <SessionRestoreScreen />;
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/admin/login" state={{ from: location }} replace />;
+  }
+
+  if (currentUser?.role !== USER_ROLE.ADMIN) {
+    return <Navigate to="/passport" replace />;
+  }
+
+  return <>{children}</>;
+}
+
 function PublicAuthRoute({ children }: { children: ReactNode }) {
   const location = useLocation();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -64,20 +95,9 @@ function PublicAuthRoute({ children }: { children: ReactNode }) {
   }
 
   if (isAuthenticated) {
-    const state = location.state as {
-      from?: { pathname?: string; search?: string };
-    } | null;
-    const target =
-      state?.from?.pathname &&
-      state.from.pathname !== '/login' &&
-      state.from.pathname !== '/register' &&
-      state.from.pathname !== '/forgot-password' &&
-      state.from.pathname !== '/reset-password' &&
-      state.from.pathname !== '/account-erasure' &&
-      state.from.pathname !== '/auth/google/callback'
-        ? `${state.from.pathname}${state.from.search ?? ''}`
-        : '/passport';
-    return <Navigate to={target} replace />;
+    return (
+      <Navigate to={resolveSafePostLoginDestination(location.state)} replace />
+    );
   }
 
   return <>{children}</>;
@@ -144,6 +164,23 @@ export function AppRoutes() {
           <ProtectedRoute>
             <ProfileManagePage />
           </ProtectedRoute>
+        }
+      />
+      <Route path="/admin/login" element={<AdminLoginPage />} />
+      <Route
+        path="/admin"
+        element={
+          <AdminRoute>
+            <AdminDashboardPage />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="/admin/users"
+        element={
+          <AdminRoute>
+            <AdminUsersPage />
+          </AdminRoute>
         }
       />
       <Route path="*" element={<Navigate to="/register" replace />} />

@@ -25,7 +25,8 @@
     "prisma:migrate:dev": "node -e \"require('node:child_process').execFileSync('npx', ['prisma', 'migrate', 'dev', '--config=prisma7.config.ts', ...process.argv.slice(1)], { stdio: 'inherit', shell: process.platform === 'win32', env: { ...process.env, NODE_ENV: 'development', DOTENV_CONFIG_PATH: '.env.development' } })\" --",
     "prisma:migrate:test": "node ./test/scripts/pg-test-cli.cjs migrate",
     "prisma:migrate:deploy": "prisma migrate deploy --config=prisma7.config.ts",
-    "seed:admin": "node ./prisma/seed-admin-cli.cjs"
+    "seed:admin": "node ./prisma/seed-admin-cli.cjs",
+    "seed:catalog": "node ./prisma/seed-catalog-cli.cjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1195.0",

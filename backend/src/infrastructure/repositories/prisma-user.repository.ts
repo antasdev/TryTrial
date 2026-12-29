@@ -51,6 +51,7 @@ import {
   IUserRepository,
   LoginUserRecord,
   PasswordResetUserRecord,
+  PublicUserProfileRecord,
   SessionUserRecord,
   UpdateOwnProfileInput,
   VerificationUserRecord,
@@ -367,6 +368,18 @@ export class PrismaUserRepository
     updatedAt: true,
   } as const;
 
+  private static readonly PUBLIC_PROFILE_SELECT = {
+    id: true,
+    userId: true,
+    userName: true,
+    displayName: true,
+    profileImage: true,
+    bio: true,
+    location: true,
+    showOnlineStatus: true,
+    lastSeenAt: true,
+  } as const;
+
   async findOwnProfileByUserId(
     userId: string,
   ): Promise<UserProfileEntity | null> {
@@ -380,6 +393,37 @@ export class PrismaUserRepository
     }
 
     return UserPrismaMapper.toProfileEntity(profile);
+  }
+
+  async findPublicProfileByUserId(
+    userId: string,
+  ): Promise<PublicUserProfileRecord | null> {
+    const profile = await this.prisma.userProfile.findFirst({
+      where: {
+        userId,
+        user: {
+          status: PrismaAccountStatus.ACTIVE,
+          erasureCompletedAt: null,
+        },
+      },
+      select: PrismaUserRepository.PUBLIC_PROFILE_SELECT,
+    });
+
+    if (!profile) {
+      return null;
+    }
+
+    return {
+      id: profile.id,
+      userId: profile.userId,
+      userName: profile.userName,
+      displayName: profile.displayName,
+      profileImage: profile.profileImage,
+      bio: profile.bio,
+      location: profile.location,
+      showOnlineStatus: profile.showOnlineStatus,
+      lastSeenAt: profile.lastSeenAt,
+    };
   }
 
   async updateOwnProfileByUserId(

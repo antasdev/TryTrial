@@ -11,6 +11,7 @@ import { createQueryClient } from './lib/queryClient';
 import { ProfilePage } from './pages/ProfilePage';
 import { ApiServiceError } from './services/api';
 import { authService } from './services/auth.service';
+import { playerService } from './services/player.service';
 import { profileService } from './services/profile.service';
 import { useAuthStore, type AuthSessionUser } from './store/auth.store';
 import { ACCOUNT_STATUS, USER_ROLE } from './types/auth.types';
@@ -249,6 +250,14 @@ describe('TryTrial Part 3 - Profile Query & Viewing UI', () => {
     vi.spyOn(profileService, 'getOwnProfile').mockResolvedValueOnce(
       mockProfile
     );
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      })
+    );
 
     renderProfilePage(createTestQueryClient());
 
@@ -306,11 +315,14 @@ describe('TryTrial Part 3 - Profile Query & Viewing UI', () => {
     await user.keyboard('{ArrowRight}');
     expect(footballTab).toHaveAttribute('aria-selected', 'true');
     expect(
-      screen.getByRole('heading', { name: /football profile \(optional\)/i })
+      await screen.findByRole('heading', { name: /football profile \(optional\)/i })
     ).toBeInTheDocument();
     expect(
       screen.getByText(/a football profile is optional on trytrial/i)
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: /create football profile/i })
+    ).toHaveAttribute('href', '/players/profile/create');
     expect(screen.queryByText(/preferred foot/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/goals/i)).not.toBeInTheDocument();
 
@@ -376,6 +388,14 @@ describe('TryTrial Part 3 - Profile Query & Viewing UI', () => {
     const user = userEvent.setup();
     seedAuthenticatedSession();
     vi.spyOn(profileService, 'getOwnProfile').mockResolvedValue(mockProfile);
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
+    );
     const logoutSpy = vi
       .spyOn(authService, 'logout')
       .mockResolvedValueOnce({ loggedOut: true });
@@ -422,6 +442,14 @@ describe('TryTrial Part 3 - Profile Query & Viewing UI', () => {
     seedAuthenticatedSession();
     vi.spyOn(profileService, 'getOwnProfile').mockResolvedValueOnce(
       mockProfile
+    );
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
     );
 
     renderRoutes('/passport', createTestQueryClient());

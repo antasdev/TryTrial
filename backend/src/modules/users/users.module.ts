@@ -36,10 +36,14 @@ import {
   type IUploadTokenStore,
 } from "../../application/interfaces/upload-token-store.interface";
 import { CancelAccountErasureUseCase } from "../../application/use-cases/cancel-account-erasure.use-case";
+import { BlockUserUseCase } from "../../application/use-cases/block-user.use-case";
 import { DeactivateOwnAccountUseCase } from "../../application/use-cases/deactivate-own-account.use-case";
 import { GetAccountErasureStatusUseCase } from "../../application/use-cases/get-account-erasure-status.use-case";
 import { GetOwnUserProfileUseCase } from "../../application/use-cases/get-own-user-profile.use-case";
+import { GetPublicUserProfileUseCase } from "../../application/use-cases/get-public-user-profile.use-case";
+import { ListBlockedUsersUseCase } from "../../application/use-cases/list-blocked-users.use-case";
 import { RequestAccountErasureUseCase } from "../../application/use-cases/request-account-erasure.use-case";
+import { UnblockUserUseCase } from "../../application/use-cases/unblock-user.use-case";
 import { UpdateOwnProfileImageUseCase } from "../../application/use-cases/update-own-profile-image.use-case";
 import { UpdateOwnUserProfileUseCase } from "../../application/use-cases/update-own-user-profile.use-case";
 import {
@@ -47,10 +51,15 @@ import {
   type IAccountLifecycleRepository,
 } from "../../domain/repositories/account-lifecycle.repository.interface";
 import {
+  USER_BLOCK_REPOSITORY,
+  type IUserBlockRepository,
+} from "../../domain/repositories/user-block.repository.interface";
+import {
   USER_REPOSITORY,
   type IUserRepository,
 } from "../../domain/repositories/user.repository.interface";
 import { PinoAppLogger } from "../../infrastructure/logging/pino-app.logger";
+import { UserBlocksController } from "../../presentation/http/controllers/user-blocks.controller";
 import { UsersController } from "../../presentation/http/controllers/users.controller";
 import { AuthModule } from "../auth/auth.module";
 import { DatabaseModule } from "../database/database.module";
@@ -58,7 +67,7 @@ import { StorageModule } from "../storage/storage.module";
 
 @Module({
   imports: [DatabaseModule, AuthModule, StorageModule],
-  controllers: [UsersController],
+  controllers: [UsersController, UserBlocksController],
   providers: [
     {
       provide: APP_LOGGER,
@@ -69,6 +78,20 @@ import { StorageModule } from "../storage/storage.module";
       useFactory: (userRepository: IUserRepository, logger: IAppLogger) =>
         new GetOwnUserProfileUseCase(userRepository, logger),
       inject: [USER_REPOSITORY, APP_LOGGER],
+    },
+    {
+      provide: GetPublicUserProfileUseCase,
+      useFactory: (
+        userRepository: IUserRepository,
+        userBlockRepository: IUserBlockRepository,
+        logger: IAppLogger,
+      ) =>
+        new GetPublicUserProfileUseCase(
+          userRepository,
+          userBlockRepository,
+          logger,
+        ),
+      inject: [USER_REPOSITORY, USER_BLOCK_REPOSITORY, APP_LOGGER],
     },
     {
       provide: UpdateOwnUserProfileUseCase,
@@ -193,15 +216,43 @@ import { StorageModule } from "../storage/storage.module";
         APP_LOGGER,
       ],
     },
+    {
+      provide: BlockUserUseCase,
+      useFactory: (
+        userBlockRepository: IUserBlockRepository,
+        logger: IAppLogger,
+      ) => new BlockUserUseCase(userBlockRepository, logger),
+      inject: [USER_BLOCK_REPOSITORY, APP_LOGGER],
+    },
+    {
+      provide: UnblockUserUseCase,
+      useFactory: (
+        userBlockRepository: IUserBlockRepository,
+        logger: IAppLogger,
+      ) => new UnblockUserUseCase(userBlockRepository, logger),
+      inject: [USER_BLOCK_REPOSITORY, APP_LOGGER],
+    },
+    {
+      provide: ListBlockedUsersUseCase,
+      useFactory: (
+        userBlockRepository: IUserBlockRepository,
+        logger: IAppLogger,
+      ) => new ListBlockedUsersUseCase(userBlockRepository, logger),
+      inject: [USER_BLOCK_REPOSITORY, APP_LOGGER],
+    },
   ],
   exports: [
     GetOwnUserProfileUseCase,
+    GetPublicUserProfileUseCase,
     UpdateOwnUserProfileUseCase,
     UpdateOwnProfileImageUseCase,
     DeactivateOwnAccountUseCase,
     RequestAccountErasureUseCase,
     GetAccountErasureStatusUseCase,
     CancelAccountErasureUseCase,
+    BlockUserUseCase,
+    UnblockUserUseCase,
+    ListBlockedUsersUseCase,
   ],
 })
 export class UsersModule {}

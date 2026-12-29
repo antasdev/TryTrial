@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { LogOut, RefreshCw, ShieldCheck, User, UserCheck } from 'lucide-react';
 import { useLoginFlow } from '../../../hooks/useLoginFlow';
+import { useOwnPlayerProfile } from '../../../hooks/usePlayerProfile';
 import { Alert } from '../../atoms/Alert';
 import { Button } from '../../atoms/Button';
 import { Card } from '../../atoms/Card';
@@ -15,6 +16,23 @@ export function PassportSummaryCard() {
     refreshProfile,
     logout,
   } = useLoginFlow();
+
+  const {
+    playerProfile,
+    isPlayerProfileNotFound,
+    isLoading: isLoadingPlayerProfile,
+    isError: isPlayerProfileError,
+  } = useOwnPlayerProfile();
+
+  const playerProfileStatusLabel = isLoadingPlayerProfile
+    ? 'Checking player profile...'
+    : isPlayerProfileError
+      ? 'Player profile unavailable'
+      : playerProfile
+        ? 'Player Profile Active'
+        : isPlayerProfileNotFound
+          ? 'No Player Profile'
+          : 'No Player Profile';
 
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSynced, setProfileSynced] = useState(false);
@@ -83,10 +101,7 @@ export function PassportSummaryCard() {
                 ROLE &amp; PLAYER PROFILE
               </dt>
               <dd className="mt-0.5 text-text-primary">
-                {currentUser?.role ?? 'USER'} •{' '}
-                {currentUser?.hasPlayerProfile
-                  ? 'Player Profile Active'
-                  : 'No Player Profile'}
+                {currentUser?.role ?? 'USER'} • {playerProfileStatusLabel}
               </dd>
             </div>
           </dl>

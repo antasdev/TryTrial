@@ -1,0 +1,33 @@
+export enum KeralaDistrict {
+  Kasaragod = "Kasaragod",
+  Kannur = "Kannur",
+  Wayanad = "Wayanad",
+  Kozhikode = "Kozhikode",
+  Malappuram = "Malappuram",
+  Palakkad = "Palakkad",
+  Thrissur = "Thrissur",
+  Ernakulam = "Ernakulam",
+  Idukki = "Idukki",
+  Kottayam = "Kottayam",
+  Alappuzha = "Alappuzha",
+  Pathanamthitta = "Pathanamthitta",
+  Kollam = "Kollam",
+  Thiruvananthapuram = "Thiruvananthapuram",
+}
+
+export const KERALA_DISTRICTS: readonly KeralaDistrict[] = [
+  KeralaDistrict.Kasaragod,
+  KeralaDistrict.Kannur,
+  KeralaDistrict.Wayanad,
+  KeralaDistrict.Kozhikode,
+  KeralaDistrict.Malappuram,
+  KeralaDistrict.Palakkad,
+  KeralaDistrict.Thrissur,
+  KeralaDistrict.Ernakulam,
+  KeralaDistrict.Idukki,
+  KeralaDistrict.Kottayam,
+  KeralaDistrict.Alappuzha,
+  KeralaDistrict.Pathanamthitta,
+  KeralaDistrict.Kollam,
+  KeralaDistrict.Thiruvananthapuram,
+];

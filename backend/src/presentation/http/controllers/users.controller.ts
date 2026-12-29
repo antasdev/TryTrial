@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Optional,
+  Param,
   Patch,
   Post,
   Req,
@@ -25,6 +26,7 @@ import { CancelAccountErasureUseCase } from "../../../application/use-cases/canc
 import { DeactivateOwnAccountUseCase } from "../../../application/use-cases/deactivate-own-account.use-case";
 import { GetAccountErasureStatusUseCase } from "../../../application/use-cases/get-account-erasure-status.use-case";
 import { GetOwnUserProfileUseCase } from "../../../application/use-cases/get-own-user-profile.use-case";
+import { GetPublicUserProfileUseCase } from "../../../application/use-cases/get-public-user-profile.use-case";
 import { RequestAccountErasureUseCase } from "../../../application/use-cases/request-account-erasure.use-case";
 import { UpdateOwnProfileImageUseCase } from "../../../application/use-cases/update-own-profile-image.use-case";
 import { UpdateOwnUserProfileUseCase } from "../../../application/use-cases/update-own-user-profile.use-case";
@@ -38,8 +40,15 @@ import { ErasureActionTokenRequestDto } from "../dto/erasure-action-token-reques
 import type { OwnUserProfileResponseDto } from "../dto/own-user-profile-response.dto";
 import { UpdateOwnProfileImageRequestDto } from "../dto/update-own-profile-image-request.dto";
 import { UpdateOwnProfileRequestDto } from "../dto/update-own-profile-request.dto";
+import {
+  UserIdParamsDto,
+  UserIdParamsSchema,
+} from "../dto/user-id-params.dto";
 import { JwtAuthGuard } from "../guards/jwt-auth.guard";
-import { UserResponseMapper } from "../mappers/user-response.mapper";
+import {
+  type UserProfileResponseDto,
+  UserResponseMapper,
+} from "../mappers/user-response.mapper";
 import type { ApiSuccessEnvelope } from "./auth.controller";
 
 interface AuthenticatedRequestMeta {
@@ -47,10 +56,13 @@ interface AuthenticatedRequestMeta {
   user?: AuthenticatedUser;
 }
 
+const userIdParamsPipe = new ZodValidationPipe(UserIdParamsSchema);
+
 @Controller("users")
 export class UsersController {
   constructor(
     private readonly getOwnUserProfileUseCase: GetOwnUserProfileUseCase,
+    private readonly getPublicUserProfileUseCase: GetPublicUserProfileUseCase,
     private readonly updateOwnUserProfileUseCase: UpdateOwnUserProfileUseCase,
     private readonly deactivateOwnAccountUseCase: DeactivateOwnAccountUseCase,
     private readonly requestAccountErasureUseCase: RequestAccountErasureUseCase,
@@ -70,6 +82,32 @@ export class UsersController {
     const userId = this.extractAuthenticatedUserId(request);
     const profile = await this.getOwnUserProfileUseCase.execute({ userId });
     return this.buildProfileEnvelope(profile, request);
+  }
+
+  @Get(":userId/profile")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  async getPublicProfile(
+    @Param(userIdParamsPipe) params: UserIdParamsDto,
+    @Req() request: AuthenticatedRequestMeta,
+  ): Promise<ApiSuccessEnvelope<UserProfileResponseDto>> {
+    const requesterUserId = this.extractAuthenticatedUserId(request);
+    const profile = await this.getPublicUserProfileUseCase.execute({
+      requesterUserId,
+      targetUserId: params.userId,
+    });
+
+    return {
+      success: true,
+      data: UserResponseMapper.toProfileResponse(profile, {
+        maskLastSeenWhenHidden: true,
+        storagePublicBaseUrl: resolveStoragePublicBaseUrl(this.configService),
+      }),
+      meta: {
+        requestId: request.requestId ?? randomUUID(),
+        timestamp: new Date().toISOString(),
+      },
+    };
   }
 
   @Patch("me/profile")

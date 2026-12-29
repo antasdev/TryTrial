@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
 import { adminUsersService } from './services/adminUsers.service';
 import { ApiServiceError } from './services/api';
+import { playerService } from './services/player.service';
 import { authService } from './services/auth.service';
 import {
   resetAuthSessionBootstrap,
@@ -221,6 +222,14 @@ describe('Admin User Management (Stage 4)', () => {
 
     it('redirects authenticated USER from /admin/users to /passport without calling admin API', async () => {
       const listSpy = vi.spyOn(adminUsersService, 'listUsers');
+      vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+        new ApiServiceError({
+          statusCode: 404,
+          code: 'PLAYER_PROFILE_NOT_FOUND',
+          message: 'Player profile was not found.',
+          isNetworkError: false,
+        }),
+      );
       seedSession(USER_ROLE.USER);
 
       renderAdminUsers(['/admin/users']);

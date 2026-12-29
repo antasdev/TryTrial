@@ -15,6 +15,7 @@ import { profileKeys } from './hooks/useOwnProfile';
 import { createQueryClient } from './lib/queryClient';
 import { ProfileManagePage } from './pages/ProfileManagePage';
 import { ApiServiceError } from './services/api';
+import { playerService } from './services/player.service';
 import { profileService } from './services/profile.service';
 import { useAuthStore, type AuthSessionUser } from './store/auth.store';
 import { ACCOUNT_STATUS, USER_ROLE } from './types/auth.types';
@@ -549,6 +550,15 @@ describe('TryTrial Profile Management (/profile/manage), Editing & Privacy Sync'
     expect(
       await screen.findByRole('heading', { name: 'Rahul Captain' }),
     ).toBeInTheDocument();
+
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
+    );
 
     await user.click(screen.getByRole('link', { name: /^passport$/i }));
     expect(await screen.findByText('Rahul Captain')).toBeInTheDocument();

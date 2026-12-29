@@ -7,6 +7,7 @@ import { AppService } from "./app.service";
 import { AdminModule } from "./modules/admin/admin.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { NotificationsModule } from "./modules/notifications/notifications.module";
+import { PlayersModule } from "./modules/players/players.module";
 import { QueuesModule } from "./modules/queues/queues.module";
 import { UploadsModule } from "./modules/uploads/uploads.module";
 import { UsersModule } from "./modules/users/users.module";
@@ -31,6 +32,7 @@ const runtimeEnv = process.env.NODE_ENV ?? "development";
     AuthModule,
     AdminModule,
     UsersModule,
+    PlayersModule,
     UploadsModule,
   ],
   controllers: [AppController],

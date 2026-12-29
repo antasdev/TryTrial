@@ -1,10 +1,12 @@
 import '@testing-library/jest-dom/vitest';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
 import { NON_ADMIN_LOGIN_ERROR } from './hooks/useAdminLoginFlow';
+import { createQueryClient } from './lib/queryClient';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import {
   resolveSafeAdminDestination,
@@ -12,6 +14,7 @@ import {
 } from './schemas/auth.schemas';
 import { ApiServiceError, apiClient } from './services/api';
 import { authService } from './services/auth.service';
+import { playerService } from './services/player.service';
 import {
   resetAuthSessionBootstrap,
   useAuthStore,
@@ -71,11 +74,22 @@ function makeCurrentAdminResult(): CurrentUserResult {
   };
 }
 
+function createTestQueryClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 60_000, retry: false, gcTime: 0 },
+    mutations: { retry: false },
+  });
+  return client;
+}
+
 function renderRoutes(initialEntries: string[]) {
   return render(
-    <MemoryRouter initialEntries={initialEntries}>
-      <AppRoutes />
-    </MemoryRouter>,
+    <QueryClientProvider client={createTestQueryClient()}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <AppRoutes />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -364,16 +378,26 @@ describe('Admin authentication, route protection, and dashboard (Stage 3)', () =
 
     it('redirects authenticated USER visiting /admin to /passport without logging them out', async () => {
       const logoutSpy = vi.spyOn(authService, 'logout');
+      vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+        new ApiServiceError({
+          statusCode: 404,
+          code: 'PLAYER_PROFILE_NOT_FOUND',
+          message: 'Player profile was not found.',
+          isNetworkError: false,
+        }),
+      );
       useAuthStore
         .getState()
         .setAuthenticatedSession(makeAuthResult({ role: USER_ROLE.USER }));
 
       render(
-        <MemoryRouter initialEntries={['/admin']}>
-          <Routes>
-            <Route path="*" element={<AppRoutes />} />
-          </Routes>
-        </MemoryRouter>,
+        <QueryClientProvider client={createTestQueryClient()}>
+          <MemoryRouter initialEntries={['/admin']}>
+            <Routes>
+              <Route path="*" element={<AppRoutes />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
       );
 
       expect(
@@ -810,6 +834,15 @@ describe('Admin authentication, route protection, and dashboard (Stage 3)', () =
       await act(async () => {
         await useAuthStore.getState().restoreSession();
       });
+
+      vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+        new ApiServiceError({
+          statusCode: 404,
+          code: 'PLAYER_PROFILE_NOT_FOUND',
+          message: 'Player profile was not found.',
+          isNetworkError: false,
+        }),
+      );
 
       renderRoutes(['/admin']);
 

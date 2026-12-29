@@ -33,6 +33,7 @@ describe("ResendOtpUseCase", () => {
     userRepository = {
       findById: jest.fn(),
       findOwnProfileByUserId: jest.fn(),
+      findPublicProfileByUserId: jest.fn(),
       updateOwnProfileByUserId: jest.fn(),
       updateOwnProfileImageByUserId: jest.fn(),
       existsByEmail: jest.fn(),

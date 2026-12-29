@@ -3,6 +3,7 @@ import type {
   UserEntity,
   UserProfileEntity,
 } from "../../../domain/entities/user.entity";
+import type { PublicUserProfileRecord } from "../../../domain/repositories/user.repository.interface";
 import { AccountStatus } from "../../../domain/enums/account-status.enum";
 import { UserRole } from "../../../domain/enums/user-role.enum";
 import type { OwnUserProfileResponseDto } from "../dto/own-user-profile-response.dto";
@@ -104,7 +105,7 @@ export class UserResponseMapper {
   }
 
   static toProfileResponse(
-    profile: UserProfileEntity,
+    profile: UserProfileEntity | PublicUserProfileRecord,
     options?: {
       maskLastSeenWhenHidden?: boolean;
       storagePublicBaseUrl?: string | null;

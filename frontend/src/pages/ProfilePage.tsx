@@ -42,10 +42,7 @@ export function ProfilePage() {
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
             <div className="min-w-0 lg:col-span-8">
-              <ProfileNavigationTabs
-                profile={profile}
-                hasPlayerProfile={currentUser?.hasPlayerProfile ?? false}
-              />
+              <ProfileNavigationTabs profile={profile} />
             </div>
 
             <aside

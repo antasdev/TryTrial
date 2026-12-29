@@ -1,6 +1,8 @@
 import { Prisma } from "../../../../generated/prisma/client";
 import {
+  extractForeignKeyConstraintTokens,
   extractUniqueConstraintFields,
+  isPrismaForeignKeyConstraintError,
   isPrismaUniqueConstraintError,
 } from "./prisma-error.util";
 
@@ -62,5 +64,27 @@ describe("prisma-error.util", () => {
         makeKnownError("P2002", { driverAdapterError: null }),
       ),
     ).toEqual([]);
+  });
+
+  it("identifies P2003 foreign key constraint errors and extracts constraint tokens", () => {
+    const fkError = makeKnownError("P2003", {
+      field_name: "user_blocks_blocked_user_id_fkey",
+      driverAdapterError: {
+        cause: {
+          kind: "ForeignKeyConstraintViolation",
+          constraint: {
+            index: "user_blocks_blocked_user_id_fkey",
+          },
+        },
+      },
+    });
+
+    expect(isPrismaForeignKeyConstraintError(fkError)).toBe(true);
+    expect(isPrismaForeignKeyConstraintError(makeKnownError("P2002"))).toBe(
+      false,
+    );
+    expect(extractForeignKeyConstraintTokens(fkError)).toEqual([
+      "user_blocks_blocked_user_id_fkey",
+    ]);
   });
 });

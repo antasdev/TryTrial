@@ -131,7 +131,7 @@ export function OTPVerificationForm() {
             tone="emerald"
             icon={<CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
           >
-            PASSPORT VERIFIED
+            ACCOUNT VERIFIED
           </Badge>
           <span className="text-[10px] font-semibold tracking-[0.14em] uppercase text-text-muted">
             STEP 02/02 COMPLETE
@@ -146,11 +146,11 @@ export function OTPVerificationForm() {
             EMAIL VERIFIED &amp; ACCOUNT ACTIVE
           </h2>
           <p className="text-sm leading-relaxed text-text-secondary">
-            Your TryTrial player passport for{' '}
+            Your TryTrial account for{' '}
             <strong className="font-semibold text-text-primary">
               {maskedActiveEmail || 'your account'}
             </strong>{' '}
-            is now verified and ready. Redirecting you to sign in with your
+            is now verified and active. Redirecting you to sign in with your
             credentials...
           </p>
           {emailVerifiedAt ? (

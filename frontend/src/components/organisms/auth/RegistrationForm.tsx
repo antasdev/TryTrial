@@ -94,15 +94,13 @@ export function RegistrationForm() {
     <>
       <Card>
         <AuthHeader
-          title="CREATE PLAYER ACCOUNT"
+          title="CREATE TRYTRIAL ACCOUNT"
           subtitle={
             <>
-              Join{' '}
-              <strong className="font-semibold text-white">
-                48,000+ verified footballers
-              </strong>{' '}
-              and get scouted across India. Add profile details anytime after
-              verification.
+              Create your{' '}
+              <strong className="font-semibold text-white">TryTrial</strong>{' '}
+              account to manage your profile, connect with clubs, and
+              optionally create a Player Profile later.
             </>
           }
           badgeText="STEP 01/02"
@@ -141,7 +139,7 @@ export function RegistrationForm() {
               autoComplete="name"
               disabled={isRegistering}
               rightIcon={<User className="h-3.5 w-3.5" aria-hidden="true" />}
-              helperText="Official name on TryTrial roster"
+              helperText="Public name displayed on your TryTrial profile"
               error={errors.displayName?.message}
               {...register('displayName')}
             />
@@ -270,8 +268,8 @@ export function RegistrationForm() {
       >
         <p>
           {legalDialog === 'terms'
-            ? 'By creating a TryTrial player passport, you confirm that your player identity, trial metrics, and match highlights are accurate and owned by you. Verified club scouts receive trial eligibility signals only after email verification.'
-            : 'TryTrial encrypts your credentials and restricts scout communications to verified academy directors. Your email address is used strictly for account verification, trial notifications, and security alerts.'}
+            ? 'By creating a TryTrial account, you confirm that your account and profile details are accurate and owned by you. Football player profiles and club affiliations are optional and can be managed separately after verification.'
+            : 'TryTrial encrypts your credentials and uses your email address strictly for account verification, security alerts, and essential account notifications.'}
         </p>
       </Modal>
     </>

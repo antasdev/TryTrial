@@ -108,6 +108,10 @@ describe('TryTrial Registration Validation, Schema & Simplification', () => {
       </MemoryRouter>,
     );
 
+    expect(
+      screen.getByRole('heading', { name: /create trytrial account/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/create player account/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/date of birth/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/phone number/i)).not.toBeInTheDocument();
     expect(screen.queryAllByRole('alert')).toHaveLength(0);
@@ -273,5 +277,7 @@ describe('TryTrial Registration Validation, Schema & Simplification', () => {
         name: /email verified & account active/i,
       }),
     ).toBeInTheDocument();
+    expect(screen.getByText('ACCOUNT VERIFIED')).toBeInTheDocument();
+    expect(screen.queryByText(/passport verified/i)).not.toBeInTheDocument();
   }, 15_000);
 });

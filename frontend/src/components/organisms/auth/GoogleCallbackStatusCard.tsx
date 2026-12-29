@@ -7,7 +7,7 @@ export function GoogleCallbackStatusCard() {
     <Card>
       <AuthHeader
         title="COMPLETING GOOGLE SIGN IN"
-        subtitle="Restoring your encrypted TryTrial passport session..."
+        subtitle="Restoring your encrypted TryTrial account session..."
         badgeText="GOOGLE OAUTH"
       />
       <div

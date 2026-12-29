@@ -73,6 +73,8 @@ const PUBLIC_AUTH_PATHS = [
   '/auth/logout',
   '/auth/forgot-password',
   '/auth/reset-password',
+  '/users/me/erasure-request/status',
+  '/users/me/erasure-request/cancel',
 ];
 
 function isPublicAuthRequest(url?: string): boolean {

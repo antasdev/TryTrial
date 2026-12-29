@@ -215,7 +215,7 @@ describe('TryTrial Splash, Registration & Email Verification', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: /player sign in/i }),
+        screen.getByRole('heading', { name: /sign in to trytrial/i }),
       ).toBeInTheDocument();
     });
     expect(
@@ -484,7 +484,7 @@ describe('TryTrial Splash, Registration & Email Verification', () => {
     );
 
     expect(
-      screen.getByRole('heading', { name: /player sign in/i }),
+      screen.getByRole('heading', { name: /sign in to trytrial/i }),
     ).toBeInTheDocument();
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import {
   BrowserRouter,
   Navigate,
@@ -11,9 +11,7 @@ import { Loader } from './components/atoms/Loader';
 import { SplashScreen } from './components/organisms/splash/SplashScreen';
 import { CenteredStatusTemplate } from './components/templates/CenteredStatusTemplate';
 import { AccountErasurePage } from './pages/AccountErasurePage';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
-import { AdminUsersPage } from './pages/AdminUsersPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { GoogleAuthCallbackPage } from './pages/GoogleAuthCallbackPage';
 import { LoginPage } from './pages/LoginPage';
@@ -28,12 +26,60 @@ import { resolveSafePostLoginDestination } from './schemas/auth.schemas';
 import { readCookieValue } from './services/api';
 import { USER_ROLE } from './types/auth.types';
 
+const AdminDashboardPage = lazy(() =>
+  import('./pages/AdminDashboardPage').then((m) => ({
+    default: m.AdminDashboardPage,
+  })),
+);
+const AdminUsersPage = lazy(() =>
+  import('./pages/AdminUsersPage').then((m) => ({
+    default: m.AdminUsersPage,
+  })),
+);
+const OwnPlayerProfilePage = lazy(() =>
+  import('./pages/OwnPlayerProfilePage').then((m) => ({
+    default: m.OwnPlayerProfilePage,
+  })),
+);
+const CreatePlayerProfilePage = lazy(() =>
+  import('./pages/CreatePlayerProfilePage').then((m) => ({
+    default: m.CreatePlayerProfilePage,
+  })),
+);
+const EditPlayerProfilePage = lazy(() =>
+  import('./pages/EditPlayerProfilePage').then((m) => ({
+    default: m.EditPlayerProfilePage,
+  })),
+);
+const DiscoverPlayersPage = lazy(() =>
+  import('./pages/DiscoverPlayersPage').then((m) => ({
+    default: m.DiscoverPlayersPage,
+  })),
+);
+const PublicPlayerProfilePage = lazy(() =>
+  import('./pages/PublicPlayerProfilePage').then((m) => ({
+    default: m.PublicPlayerProfilePage,
+  })),
+);
+
 function SessionRestoreScreen() {
   return (
     <CenteredStatusTemplate>
       <Loader
         size="lg"
         label="Restoring your TryTrial session..."
+        className="text-sm [&_svg]:text-accent-bright"
+      />
+    </CenteredStatusTemplate>
+  );
+}
+
+function RouteLoadingScreen() {
+  return (
+    <CenteredStatusTemplate>
+      <Loader
+        size="lg"
+        label="Loading page..."
         className="text-sm [&_svg]:text-accent-bright"
       />
     </CenteredStatusTemplate>
@@ -105,7 +151,8 @@ function PublicAuthRoute({ children }: { children: ReactNode }) {
 
 export function AppRoutes() {
   return (
-    <Routes>
+    <Suspense fallback={<RouteLoadingScreen />}>
+      <Routes>
       <Route
         path="/"
         element={
@@ -166,6 +213,46 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/players/profile"
+        element={
+          <ProtectedRoute>
+            <OwnPlayerProfilePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/players/profile/create"
+        element={
+          <ProtectedRoute>
+            <CreatePlayerProfilePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/players/profile/edit"
+        element={
+          <ProtectedRoute>
+            <EditPlayerProfilePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/players/discover"
+        element={
+          <ProtectedRoute>
+            <DiscoverPlayersPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/players/:userId"
+        element={
+          <ProtectedRoute>
+            <PublicPlayerProfilePage />
+          </ProtectedRoute>
+        }
+      />
       <Route path="/admin/login" element={<AdminLoginPage />} />
       <Route
         path="/admin"
@@ -184,7 +271,8 @@ export function AppRoutes() {
         }
       />
       <Route path="*" element={<Navigate to="/register" replace />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
 

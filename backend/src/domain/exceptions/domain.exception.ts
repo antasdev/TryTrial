@@ -348,3 +348,124 @@ export class AdminSessionRevocationUnavailableException extends DomainException 
     );
   }
 }
+
+export class CannotBlockSelfException extends DomainException {
+  constructor() {
+    super("CANNOT_BLOCK_SELF", "Users cannot block themselves.", 400);
+  }
+}
+
+export class UserAlreadyBlockedException extends DomainException {
+  constructor() {
+    super(
+      "USER_ALREADY_BLOCKED",
+      "You have already blocked this user.",
+      409,
+    );
+  }
+}
+
+export class UserNotFoundException extends DomainException {
+  constructor() {
+    super("USER_NOT_FOUND", "Target user was not found.", 404);
+  }
+}
+
+export class BlockRelationshipNotFoundException extends DomainException {
+  constructor() {
+    super(
+      "BLOCK_RELATIONSHIP_NOT_FOUND",
+      "Block relationship was not found.",
+      404,
+    );
+  }
+}
+
+export class PlayerProfileAlreadyExistsException extends DomainException {
+  constructor() {
+    super(
+      "PLAYER_PROFILE_ALREADY_EXISTS",
+      "A player profile already exists for this user.",
+      409,
+    );
+  }
+}
+
+export class PlayerProfileNotFoundException extends DomainException {
+  constructor() {
+    super("PLAYER_PROFILE_NOT_FOUND", "Player profile was not found.", 404);
+  }
+}
+
+export class PositionNotFoundException extends DomainException {
+  constructor() {
+    super("POSITION_NOT_FOUND", "Playing position was not found.", 404);
+  }
+}
+
+export class DuplicatePlayerPositionException extends DomainException {
+  constructor() {
+    super(
+      "DUPLICATE_PLAYER_POSITION",
+      "This playing position is already assigned to the player profile.",
+      409,
+    );
+  }
+}
+
+export class PrimaryPositionConflictException extends DomainException {
+  constructor() {
+    super(
+      "PRIMARY_POSITION_CONFLICT",
+      "Only one primary playing position may be assigned at a time.",
+      409,
+    );
+  }
+}
+
+export class PlayerPositionNotFoundException extends DomainException {
+  constructor() {
+    super(
+      "PLAYER_POSITION_NOT_FOUND",
+      "Playing position is not assigned to this player profile.",
+      404,
+    );
+  }
+}
+
+export class SkillNotFoundException extends DomainException {
+  constructor() {
+    super("SKILL_NOT_FOUND", "Football skill was not found.", 404);
+  }
+}
+
+export class DuplicatePlayerSkillException extends DomainException {
+  constructor() {
+    super(
+      "DUPLICATE_PLAYER_SKILL",
+      "This skill is already assigned to the player profile.",
+      409,
+    );
+  }
+}
+
+export class PlayerSkillNotFoundException extends DomainException {
+  constructor() {
+    super(
+      "PLAYER_SKILL_NOT_FOUND",
+      "Football skill is not assigned to this player profile.",
+      404,
+    );
+  }
+}
+
+export class PlayerProfileValidationException extends DomainException {
+  constructor(message: string, field?: string) {
+    super(
+      "VALIDATION_ERROR",
+      "Request validation failed.",
+      400,
+      field ? [{ field, message }] : [{ field: "body", message }],
+    );
+  }
+}

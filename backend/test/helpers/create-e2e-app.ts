@@ -27,13 +27,17 @@ import {
 } from "../../src/application/interfaces/verification-store.interface";
 import { ACCOUNT_LIFECYCLE_REPOSITORY } from "../../src/domain/repositories/account-lifecycle.repository.interface";
 import { ADMIN_USER_REPOSITORY } from "../../src/domain/repositories/admin-user.repository.interface";
+import { PLAYER_PROFILE_REPOSITORY } from "../../src/domain/repositories/player-profile.repository.interface";
+import { USER_BLOCK_REPOSITORY } from "../../src/domain/repositories/user-block.repository.interface";
 import { USER_REPOSITORY } from "../../src/domain/repositories/user.repository.interface";
 import { FakeEmailSender } from "../fakes/fake-email.sender";
 import { FakeFileStorageService } from "../fakes/fake-file-storage.service";
 import { InMemoryAuthSessionStore } from "../fakes/in-memory-auth-session.store";
 import { InMemoryErasureActionTokenStore } from "../fakes/in-memory-erasure-action-token.store";
 import { InMemoryPasswordResetStore } from "../fakes/in-memory-password-reset.store";
+import { InMemoryPlayerProfileRepository } from "../fakes/in-memory-player-profile.repository";
 import { InMemoryUploadTokenStore } from "../fakes/in-memory-upload-token.store";
+import { InMemoryUserBlockRepository } from "../fakes/in-memory-user-block.repository";
 import { InMemoryUserRepository } from "../fakes/in-memory-user.repository";
 import { InMemoryVerificationStore } from "../fakes/in-memory-verification.store";
 
@@ -62,6 +66,8 @@ export interface CreateE2eAppOptions {
   configOverrides?: Record<string, string | undefined>;
   extraControllers?: Type<unknown>[];
   userRepository?: InMemoryUserRepository;
+  userBlockRepository?: InMemoryUserBlockRepository;
+  playerProfileRepository?: InMemoryPlayerProfileRepository;
   verificationStore?: InMemoryVerificationStore;
   authSessionStore?: InMemoryAuthSessionStore;
   passwordResetStore?: InMemoryPasswordResetStore;
@@ -76,6 +82,8 @@ export interface E2eAppContext {
   app: INestApplication<App>;
   moduleFixture: TestingModule;
   userRepository: InMemoryUserRepository;
+  userBlockRepository: InMemoryUserBlockRepository;
+  playerProfileRepository: InMemoryPlayerProfileRepository;
   verificationStore: InMemoryVerificationStore;
   authSessionStore: InMemoryAuthSessionStore;
   passwordResetStore: InMemoryPasswordResetStore;
@@ -90,6 +98,12 @@ export async function createE2eApp(
   options: CreateE2eAppOptions = {},
 ): Promise<E2eAppContext> {
   const userRepository = options.userRepository ?? new InMemoryUserRepository();
+  const userBlockRepository =
+    options.userBlockRepository ??
+    new InMemoryUserBlockRepository(userRepository);
+  const playerProfileRepository =
+    options.playerProfileRepository ??
+    new InMemoryPlayerProfileRepository(userRepository, userBlockRepository);
   const verificationStore =
     options.verificationStore ?? new InMemoryVerificationStore();
   const authSessionStore =
@@ -125,6 +139,10 @@ export async function createE2eApp(
     .useValue(userRepository)
     .overrideProvider(ADMIN_USER_REPOSITORY)
     .useValue(userRepository)
+    .overrideProvider(USER_BLOCK_REPOSITORY)
+    .useValue(userBlockRepository)
+    .overrideProvider(PLAYER_PROFILE_REPOSITORY)
+    .useValue(playerProfileRepository)
     .overrideProvider(VERIFICATION_STORE)
     .useValue(verificationStore)
     .overrideProvider(AUTH_SESSION_STORE)
@@ -153,6 +171,8 @@ export async function createE2eApp(
     app,
     moduleFixture,
     userRepository,
+    userBlockRepository,
+    playerProfileRepository,
     verificationStore,
     authSessionStore,
     passwordResetStore,

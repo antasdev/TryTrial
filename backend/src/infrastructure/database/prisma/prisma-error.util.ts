@@ -37,6 +37,15 @@ export function isPrismaRecordNotFoundError(
   );
 }
 
+export function isPrismaForeignKeyConstraintError(
+  error: unknown,
+): error is Prisma.PrismaClientKnownRequestError {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2003"
+  );
+}
+
 /**
  * Extracts unique-constraint field and index identifiers from both standard
  * Prisma `meta.target` and Prisma 7 Neon driver-adapter `meta.driverAdapterError`.
@@ -52,24 +61,51 @@ export function extractUniqueConstraintFields(
   }
 
   collectConstraintTokens(meta["target"], fields);
+  collectDriverAdapterConstraintTokens(meta, fields);
 
+  return Array.from(fields);
+}
+
+/**
+ * Extracts foreign-key field and constraint identifiers from standard Prisma
+ * `meta.field_name` / `meta.constraint` and Neon adapter `meta.driverAdapterError`.
+ */
+export function extractForeignKeyConstraintTokens(
+  error: Prisma.PrismaClientKnownRequestError,
+): string[] {
+  const tokens = new Set<string>();
+  const meta: unknown = error.meta;
+
+  if (!isRecord(meta)) {
+    return [];
+  }
+
+  collectConstraintTokens(meta["field_name"], tokens);
+  collectConstraintTokens(meta["constraint"], tokens);
+  collectDriverAdapterConstraintTokens(meta, tokens);
+
+  return Array.from(tokens);
+}
+
+function collectDriverAdapterConstraintTokens(
+  meta: Record<string, unknown>,
+  target: Set<string>,
+): void {
   const driverAdapterError = meta["driverAdapterError"];
   if (!isRecord(driverAdapterError)) {
-    return Array.from(fields);
+    return;
   }
 
   const cause = driverAdapterError["cause"];
   if (!isRecord(cause)) {
-    return Array.from(fields);
+    return;
   }
 
   const constraint = cause["constraint"];
   if (!isRecord(constraint)) {
-    return Array.from(fields);
+    return;
   }
 
-  collectConstraintTokens(constraint["fields"], fields);
-  collectConstraintTokens(constraint["index"], fields);
-
-  return Array.from(fields);
+  collectConstraintTokens(constraint["fields"], target);
+  collectConstraintTokens(constraint["index"], target);
 }

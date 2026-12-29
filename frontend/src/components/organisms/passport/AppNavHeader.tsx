@@ -1,4 +1,4 @@
-import { LogOut, Shield, User } from 'lucide-react';
+import { Compass, LogOut, Shield, Trophy, User } from 'lucide-react';
 import { Link, NavLink } from 'react-router-dom';
 import { useLoginFlow } from '../../../hooks/useLoginFlow';
 import { Button } from '../../atoms/Button';
@@ -43,7 +43,7 @@ export function AppNavHeader() {
 
         <nav
           aria-label="Authenticated navigation"
-          className="flex items-center gap-1.5 sm:gap-2"
+          className="flex flex-wrap items-center gap-1.5 sm:gap-2"
         >
           <NavLink to="/passport" className={navLinkClass}>
             <Shield className="h-3.5 w-3.5" aria-hidden="true" />
@@ -52,6 +52,14 @@ export function AppNavHeader() {
           <NavLink to="/profile" className={navLinkClass}>
             <User className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Profile</span>
+          </NavLink>
+          <NavLink to="/players/profile" className={navLinkClass}>
+            <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Player Profile</span>
+          </NavLink>
+          <NavLink to="/players/discover" className={navLinkClass}>
+            <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Discover Players</span>
           </NavLink>
         </nav>
 

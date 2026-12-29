@@ -108,6 +108,9 @@ describe("PrismaUserRepository (Real PostgreSQL Integration)", () => {
         await tx.externalAuthIdentity.deleteMany({
           where: { userId: { in: targetIds } },
         });
+        await tx.playerProfile.deleteMany({
+          where: { userId: { in: targetIds } },
+        });
         await tx.userProfile.deleteMany({
           where: { userId: { in: targetIds } },
         });
@@ -1558,6 +1561,58 @@ describe("PrismaUserRepository (Real PostgreSQL Integration)", () => {
       await expect(
         adminUserRepository.reactivateUser({ targetUserId: pending.userId }),
       ).rejects.toBeInstanceOf(InvalidAccountStateException);
+    });
+  });
+
+  describe("findPublicProfileByUserId", () => {
+    it("returns active user public profile even when PlayerProfile.isDiscoverable=false, and returns null for non-ACTIVE users", async () => {
+      const userName = uniqueUserName("pub_pg");
+      const created = await repository.createPendingUserWithProfile({
+        email: uniqueEmail("pub-pg"),
+        passwordHash: "$argon2id$hash",
+        userName,
+        displayName: "Public PG User",
+      });
+      trackUserId(created.userId);
+
+      // Pending verification user must not be exposed
+      await expect(
+        repository.findPublicProfileByUserId(created.userId),
+      ).resolves.toBeNull();
+
+      await repository.activatePendingUser(created.userId, new Date());
+      await repository.updateOwnProfileByUserId(created.userId, {
+        phoneNo: "+919876500009",
+        bio: "Public bio",
+        location: "Ernakulam",
+        showOnlineStatus: false,
+      });
+
+      await prismaService.playerProfile.create({
+        data: {
+          userId: created.userId,
+          isDiscoverable: false,
+        },
+      });
+
+      const found = await repository.findPublicProfileByUserId(created.userId);
+      expect(found).toMatchObject({
+        userId: created.userId,
+        userName,
+        displayName: "Public PG User",
+        bio: "Public bio",
+        location: "Ernakulam",
+        showOnlineStatus: false,
+      });
+      expect(found && "phoneNo" in found).toBe(false);
+      expect(found && "dateOfBirth" in found).toBe(false);
+      expect(found && "isDiscoverable" in found).toBe(false);
+
+      // Inactive / deactivated user returns null
+      await repository.deactivateOwnAccount(created.userId);
+      await expect(
+        repository.findPublicProfileByUserId(created.userId),
+      ).resolves.toBeNull();
     });
   });
 });

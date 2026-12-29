@@ -1,13 +1,25 @@
 import '@testing-library/jest-dom/vitest';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
+import { createQueryClient } from './lib/queryClient';
 import { ApiServiceError } from './services/api';
 import { authService } from './services/auth.service';
+import { playerService } from './services/player.service';
 import { useAuthStore } from './store/auth.store';
 import { ACCOUNT_STATUS, USER_ROLE } from './types/auth.types';
+
+function createTestQueryClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 60_000, retry: false, gcTime: 0 },
+    mutations: { retry: false },
+  });
+  return client;
+}
 
 function LocationProbe() {
   const loc = useLocation();
@@ -192,11 +204,22 @@ describe('TryTrial Forgot Password Flow', () => {
       },
     });
 
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
+    );
+
     render(
-      <MemoryRouter initialEntries={['/forgot-password']}>
-        <AppRoutes />
-        <LocationProbe />
-      </MemoryRouter>,
+      <QueryClientProvider client={createTestQueryClient()}>
+        <MemoryRouter initialEntries={['/forgot-password']}>
+          <AppRoutes />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     expect(screen.getByTestId('location-probe')).toHaveTextContent('/passport');

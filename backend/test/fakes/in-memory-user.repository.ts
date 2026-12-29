@@ -272,6 +272,32 @@ export class InMemoryUserRepository
     return Promise.resolve(user?.profile ? { ...user.profile } : null);
   });
 
+  findPublicProfileByUserId: jest.MockedFunction<
+    IUserRepository["findPublicProfileByUserId"]
+  > = jest.fn((userId: string) => {
+    const user = this.usersById.get(userId);
+    if (
+      !user ||
+      user.status !== AccountStatus.ACTIVE ||
+      user.erasureCompletedAt !== null ||
+      !user.profile
+    ) {
+      return Promise.resolve(null);
+    }
+
+    return Promise.resolve({
+      id: user.profile.id,
+      userId: user.profile.userId,
+      userName: user.profile.userName,
+      displayName: user.profile.displayName,
+      profileImage: user.profile.profileImage,
+      bio: user.profile.bio,
+      location: user.profile.location,
+      showOnlineStatus: user.profile.showOnlineStatus,
+      lastSeenAt: user.profile.lastSeenAt,
+    });
+  });
+
   updateOwnProfileByUserId: jest.MockedFunction<
     IUserRepository["updateOwnProfileByUserId"]
   > = jest.fn((userId: string, input: UpdateOwnProfileInput) => {

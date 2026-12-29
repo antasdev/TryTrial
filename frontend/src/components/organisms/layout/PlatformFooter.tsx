@@ -67,6 +67,14 @@ export function PlatformFooter() {
                   Profile Management
                 </Link>
               </li>
+              <li>
+                <Link
+                  to="/players/discover"
+                  className="text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-bright/60"
+                >
+                  Discover Players
+                </Link>
+              </li>
             </ul>
           </div>
 

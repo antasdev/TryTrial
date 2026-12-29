@@ -83,9 +83,24 @@ export interface UpdateOwnProfileImageResult {
   previousProfileImage: string | null;
 }
 
+export interface PublicUserProfileRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  displayName: string;
+  profileImage: string | null;
+  bio: string | null;
+  location: string | null;
+  showOnlineStatus: boolean;
+  lastSeenAt: Date | null;
+}
+
 export interface IUserRepository {
   findById(id: string): Promise<UserEntity | null>;
   findOwnProfileByUserId(userId: string): Promise<UserProfileEntity | null>;
+  findPublicProfileByUserId(
+    userId: string,
+  ): Promise<PublicUserProfileRecord | null>;
   updateOwnProfileByUserId(
     userId: string,
     input: UpdateOwnProfileInput,

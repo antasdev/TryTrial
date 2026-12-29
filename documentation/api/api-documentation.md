@@ -522,9 +522,39 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 
 #### `GET /api/v1/users/:userId/profile` — Retrieve Another User's Public Profile
 
-- **Purpose:** View another user's non-sensitive `UserProfile` fields (`userName`, `displayName`, `profileImage`, `bio`, `location`, conditional `lastSeenAt` if `showOnlineStatus = true`). Never exposes `email`, `phoneNo`, `dateOfBirth`, or suspension metadata.
-- **Authentication:** Required (`ACTIVE` user)
-- **Authorization / Blocking Rules:** If target user is not `ACTIVE`, return `404`. If `UserBlock(target -> requester)` exists, deny access (`403 FORBIDDEN`). Blocker A's minimal blocked-user identification is exposed solely via `GET /api/v1/users/blocks` and does not restore general profile access.
+- **Purpose:** Retrieve another user's public general `UserProfile` information (`id`, `userName`, `displayName`, `profileImage` resolved public URL, `bio`, `location`, `showOnlineStatus`, and conditional `lastSeenAt` which is masked to `null` when `showOnlineStatus = false`).
+- **Scope & Separation from PlayerProfile:** This endpoint covers the general `UserProfile` only—it never exposes `PlayerProfile` fields (`experienceYears`, `district`, positions, skills, `isDiscoverable`). Setting `PlayerProfile.isDiscoverable = false` restricts football player discovery and football profile views only; it does **not** hide the user's general public `UserProfile` returned by this endpoint.
+- **Private Fields Excluded:** Never exposes `email`, `phoneNo`, `dateOfBirth`, `passwordHash`, suspension metadata (`blockedAt`, `blockedBy`), or internal auth/session data.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Path Parameters:** `userId` (valid UUID)
+- **Authorization / Eligibility / Blocking Rules:**
+  - Target user must exist and have `User.status = ACTIVE` (and `erasureCompletedAt = null`) with a `UserProfile`; missing, `PENDING_VERIFICATION`, `INACTIVE`, and administratively `BLOCKED` targets all return uniform `404 USER_NOT_FOUND` so account status and suspension state are never leaked.
+  - If directional `UserBlock(target -> requester)` exists (and `requester !== target`), access is denied with `403 FORBIDDEN`. Blocker A's minimal blocked-user identification is exposed solely via `GET /api/v1/users/blocks` and does not restore general profile access.
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "id": "550e8400-e29b-41d4-a716-446655440010",
+    "userName": "rahul_menon",
+    "displayName": "Rahul Menon",
+    "profileImage": "https://trytrial-dev-public.s3.us-east-1.amazonaws.com/public/users/.../avatar.webp",
+    "bio": "Midfielder based in Ernakulam",
+    "location": "Kochi, Kerala",
+    "showOnlineStatus": true,
+    "lastSeenAt": "2026-12-28T11:30:00.000Z"
+  },
+  "meta": {
+    "requestId": "9c2e8b12-3f4a-4e8d-9b5e-123456789abc",
+    "timestamp": "2026-12-29T10:00:00.000Z"
+  }
+}
+```
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Malformed `userId` UUID path parameter.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked access token.
+  - `403 FORBIDDEN`: Directional `UserBlock(target -> requester)` exists (or caller's own account is not `ACTIVE`).
+  - `404 USER_NOT_FOUND`: Target user does not exist, has no profile, or is not an eligible `ACTIVE` account.
 
 #### `PATCH /api/v1/users/me/profile` — Update Own User Profile
 
@@ -789,9 +819,9 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 #### `POST /api/v1/players/profile` — Create Football Player Profile
 
-- **Purpose:** Create the optional `PlayerProfile` (at most one per user) after registration. Does **not** store `current_club_id` on `PlayerProfile`; current club is derived from active `ClubMembership`.
-- **Authentication:** Required (`ACTIVE` user)
-- **Request Body:**
+- **Purpose:** Create the optional `PlayerProfile` (at most one per user) after registration. Does **not** store `current_club_id` on `PlayerProfile` and does not alter `User.role`; `currentClub` is `null` until Club Management is implemented.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Request Body:** All fields optional (strict schema; `userId` comes strictly from the authenticated token):
 ```json
 {
   "experienceYears": 4,
@@ -804,28 +834,36 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
   "skillIds": ["skill-uuid-1", "skill-uuid-2"]
 }
 ```
-- **Success Response (`201 Created`):** Returns created `PlayerProfile`, `positions`, `skills`, and derived `currentClub` (from active `ClubMembership` or `null`).
-- **Failure Cases:** `409 PLAYER_PROFILE_ALREADY_EXISTS`, `400 VALIDATION_ERROR` (e.g., negative `experienceYears`, >1 `isPrimary = true`, duplicate `positionId`/`skillId`, non-existent reference IDs).
+  - `experienceYears`: nullable non-negative integer (`>= 0`; fractional numbers are rejected with `400 VALIDATION_ERROR`).
+  - `district`: nullable `KeralaDistrict` enum (fixed 14 Kerala districts).
+  - `isDiscoverable`: boolean (defaults to `true`); controls football-profile visibility only, separate from `UserProfile.showOnlineStatus`.
+- **Success Response (`201 Created`):** `{ id, experienceYears, district, isDiscoverable, positions, skills, currentClub: null, createdAt, updatedAt }` wrapped in standard success envelope.
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Non-integer/negative `experienceYears`, unapproved `district`, duplicate `positionId`/`skillId`, `> 1` `isPrimary = true`, or unexpected fields.
+  - `401 UNAUTHORIZED` / `403`: Unauthenticated or non-`ACTIVE` caller.
+  - `404 POSITION_NOT_FOUND` / `404 SKILL_NOT_FOUND`: One or more referenced catalog IDs do not exist.
+  - `409 PLAYER_PROFILE_ALREADY_EXISTS`: Authenticated user already has a `PlayerProfile`.
 
 #### `GET /api/v1/players/profile/me` — Retrieve Own Player Profile
 
-- **Purpose:** Retrieve authenticated user's `PlayerProfile`, `PlayerPosition`s, `PlayerSkill`s, and active club summary.
-- **Authentication:** Required (`ACTIVE` user)
-- **Success Response (`200 OK`):** Full own `PlayerProfile` payload (or `404 PLAYER_PROFILE_NOT_FOUND` if not created yet).
+- **Purpose:** Retrieve authenticated user's `PlayerProfile`, `PlayerPosition`s, `PlayerSkill`s, and `currentClub` (`null` until Club Management).
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Success Response (`200 OK`):** Full own `PlayerProfile` payload (`404 PLAYER_PROFILE_NOT_FOUND` if not created yet).
 
-#### `GET /api/v1/players/:userId/profile` — Retrieve a Player's Profile
+#### `GET /api/v1/players/:userId/profile` — Retrieve a Player's Public Profile
 
-- **Purpose:** View a user's permitted football-profile information (`experienceYears`, `district`, `positions`, `skills`, `currentClub`, and public display summary). Never exposes private `User` account fields (`email`, `password_hash`, `phoneNo`, `dateOfBirth`, or suspension metadata), even to the player's club `MANAGER`.
-- **Authentication:** Required (`ACTIVE` user)
-- **Authorization & Non-Discoverable Access Rules (`is_discoverable = false`):**
-  - If `is_discoverable = true`: Accessible to `ACTIVE` users unless `UserBlock(target -> requester)` exists (`403`) or target user is not `ACTIVE` (`404`).
-  - If `is_discoverable = false`: Accessible **only** to (1) the profile owner (`self`), or (2) authorized **active members** (`ClubMembership.status = ACTIVE`) of the **same club** (excluding `UserBlock` restrictions). All unauthorized direct requests **must return `404 Not Found`** so callers cannot probe hidden profiles.
-  - **Club leave/removal effect:** As soon as the player leaves (`LEFT`) or is removed (`REMOVED`), former club teammates and the club manager immediately lose direct access (`404 Not Found`).
+- **Purpose:** View another user's public football-profile information (`userId`, `userName`, `displayName`, `profileImage`, `bio`, `location`, `experienceYears`, `district`, `positions`, `skills`, `isDiscoverable`, `createdAt`, `updatedAt`). Never exposes private `User` or `UserProfile` fields (`email`, `passwordHash`, `phoneNo`, `dateOfBirth`, `blockedAt`, `blockedBy`). `currentClub` is omitted until Club Management is implemented.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Path Parameters:** `userId` (valid UUID; malformed UUID returns `400 VALIDATION_ERROR`)
+- **Authorization, Visibility & `UserBlock` Rules:**
+  - Target user must exist, have `User.status = ACTIVE` (`erasureCompletedAt = null`), and have `PlayerProfile.isDiscoverable = true`.
+  - Bidirectional `UserBlock` exclusion: if either `UserBlock(requester -> target)` OR `UserBlock(target -> requester)` exists, the profile is hidden and returns uniform `404 PLAYER_PROFILE_NOT_FOUND` so block status, suspension state, and non-discoverable profiles are never leaked.
+  - `PlayerProfile.isDiscoverable = false` hides only the football profile (`GET /api/v1/players/:userId/profile` and `GET /api/v1/players/discover`); it does not change `UserProfile.showOnlineStatus` or general `GET /api/v1/users/:userId/profile`. *(Club-teammate access to `isDiscoverable = false` will be added with Club Management.)*
 
 #### `PATCH /api/v1/players/profile/me` — Update Player Experience, District, and Profile Details
 
-- **Purpose:** Update `experienceYears`, `district`, and/or `isDiscoverable` on the user's existing `PlayerProfile`.
-- **Authentication:** Required (`ACTIVE` user)
+- **Purpose:** Partially update `experienceYears`, `district`, and/or `isDiscoverable` on the authenticated user's existing `PlayerProfile` (requires at least one field).
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
 - **Request Body:**
 ```json
 {
@@ -834,73 +872,72 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
   "isDiscoverable": true
 }
 ```
-- **Success Response (`200 OK`):** Returns updated `PlayerProfile`.
+- **Success Response (`200 OK`):** Returns updated `PlayerProfile` (`400 VALIDATION_ERROR`, `404 PLAYER_PROFILE_NOT_FOUND`).
 
 #### `PATCH /api/v1/players/profile/me/visibility` — Enable or Disable Player Discovery Visibility
 
-- **Purpose:** Explicitly toggle `PlayerProfile.is_discoverable` (`true` | `false`).
-- **Authentication:** Required (`ACTIVE` user)
+- **Purpose:** Explicitly toggle `PlayerProfile.is_discoverable` (`true` | `false`). Separate from `UserProfile.showOnlineStatus` and never hides the general public `UserProfile`.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
 - **Request Body:** `{ "isDiscoverable": false }`
-- **Success Response (`200 OK`):** `{ "isDiscoverable": false }`.
+- **Success Response (`200 OK`):** `{ "isDiscoverable": false }` (`400 VALIDATION_ERROR`, `404 PLAYER_PROFILE_NOT_FOUND`).
 
 #### `GET /api/v1/players/positions` — List Available Playing Positions
 
-- **Purpose:** Return seeded `Position` catalog (`id`, `name`, `code`) for profile editing and search filters.
-- **Authentication:** Required (`ACTIVE` user)
+- **Purpose:** Return `Position` catalog (`id`, `name`, `code`) sorted deterministically from PostgreSQL (remains empty `[]` until catalog seed data is approved).
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
 
 #### `POST /api/v1/players/profile/me/positions` — Add Playing Position
 
-- **Purpose:** Associate a `Position` with the user's `PlayerProfile` (`PlayerPosition`). Enforces no duplicate `(player_profile_id, position_id)` and at most one `isPrimary = true` (rejects or requires unsetting prior primary explicitly).
-- **Authentication:** Required (`ACTIVE` user)
-- **Request Body:** `{ "positionId": "pos-uuid-1", "isPrimary": true }`
-- **Success Response (`201 Created`):** Returns updated positions list.
-- **Failure Cases:** `409 DUPLICATE_PLAYER_POSITION` / `PRIMARY_POSITION_CONFLICT`, `404 POSITION_NOT_FOUND`.
+- **Purpose:** Associate a catalog `Position` with the user's `PlayerProfile` (`PlayerPosition`). Enforces no duplicate `(player_profile_id, position_id)` and at most one `isPrimary = true`; when `isPrimary = true`, transactionally unsets any prior primary position before inserting the new primary position.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Request Body:** `{ "positionId": "pos-uuid-1", "isPrimary": true }` (`isPrimary` defaults to `false` when omitted)
+- **Success Response (`201 Created`):** Returns updated `PlayerPosition` list.
+- **Failure Cases:** `400 VALIDATION_ERROR`, `404 PLAYER_PROFILE_NOT_FOUND`, `404 POSITION_NOT_FOUND`, `409 DUPLICATE_PLAYER_POSITION` (or `409 PRIMARY_POSITION_CONFLICT` on concurrent primary race).
 
 #### `DELETE /api/v1/players/profile/me/positions/:positionId` — Remove Playing Position
 
-- **Purpose:** Remove a `PlayerPosition` association from the user's `PlayerProfile`.
-- **Authentication:** Required (`ACTIVE` user)
-- **Success Response (`200 OK`):** Returns remaining positions list (`404` if not assigned).
+- **Purpose:** Remove a `PlayerPosition` association owned by the authenticated user's `PlayerProfile`.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Success Response (`200 OK`):** Returns remaining `PlayerPosition` list (`400 VALIDATION_ERROR`, `404 PLAYER_PROFILE_NOT_FOUND`, `404 PLAYER_POSITION_NOT_FOUND`).
 
 #### `GET /api/v1/players/skills` — List Available Football Skills
 
-- **Purpose:** Return seeded `Skill` catalog (`id`, `name`) for profile editing and search filters.
-- **Authentication:** Required (`ACTIVE` user)
+- **Purpose:** Return `Skill` catalog (`id`, `name`) sorted alphabetically from PostgreSQL (remains empty `[]` until catalog seed data is approved).
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
 
 #### `POST /api/v1/players/profile/me/skills` — Add Football Skill
 
-- **Purpose:** Associate a `Skill` with the user's `PlayerProfile` (`PlayerSkill`). Enforces no duplicate `(player_profile_id, skill_id)`.
-- **Authentication:** Required (`ACTIVE` user)
+- **Purpose:** Associate a catalog `Skill` with the user's `PlayerProfile` (`PlayerSkill`). Enforces no duplicate `(player_profile_id, skill_id)`.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
 - **Request Body:** `{ "skillId": "skill-uuid-1" }`
-- **Success Response (`201 Created`):** Returns updated skills list (`409 DUPLICATE_PLAYER_SKILL` if already added).
+- **Success Response (`201 Created`):** Returns updated `PlayerSkill` list (`400 VALIDATION_ERROR`, `404 PLAYER_PROFILE_NOT_FOUND`, `404 SKILL_NOT_FOUND`, `409 DUPLICATE_PLAYER_SKILL`).
 
 #### `DELETE /api/v1/players/profile/me/skills/:skillId` — Remove Football Skill
 
-- **Purpose:** Remove a `PlayerSkill` association from the user's `PlayerProfile`.
-- **Authentication:** Required (`ACTIVE` user)
-- **Success Response (`200 OK`):** Returns remaining skills list.
+- **Purpose:** Remove a `PlayerSkill` association owned by the authenticated user's `PlayerProfile`.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Success Response (`200 OK`):** Returns remaining `PlayerSkill` list (`400 VALIDATION_ERROR`, `404 PLAYER_PROFILE_NOT_FOUND`, `404 PLAYER_SKILL_NOT_FOUND`).
 
 ### 6.2 Player Discovery and Search
 
 #### `GET /api/v1/players/discover` — Search Discoverable Players
 
-- **Purpose:** Search and filter football players across Kerala districts.
-- **Authentication:** Required (`ACTIVE` user)
-- **Query Parameters:**
-  - `name` (string, partial case-insensitive match on `UserProfile.display_name` / `user_name`)
-  - `positionId` (UUID or comma-separated UUIDs)
-  - `skillId` (UUID or comma-separated UUIDs)
-  - `minExperience` / `maxExperience` (non-negative integers matching `experience_years`)
-  - `district` (string matching `PlayerProfile.district`)
-  - `clubId` (UUID matching active `ClubMembership.club_id` where `status = ACTIVE`)
-  - `page` (default `1`), `limit` (default `20`, max `50`)
-  - `sortBy`: `experienceYears` | `createdAt` | `displayName`
-  - `sortOrder`: `asc` | `desc`
-- **Enforced Backend Rules:**
-  - Includes only `User.status = ACTIVE` and `PlayerProfile.is_discoverable = true`.
+- **Purpose:** Search and filter public discoverable football players across Kerala districts.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Query Parameters (strict; empty/malformed values return `400 VALIDATION_ERROR`):**
+  - `q` (non-empty string, max 100 chars): Case-insensitive partial match on `UserProfile.userName` and `UserProfile.displayName`.
+  - `positions` (comma-separated UUIDs or repeated `positions` query params): **ANY** matching semantics (player has at least one selected position).
+  - `skills` (comma-separated UUIDs or repeated `skills` query params): **ANY** matching semantics (player has at least one selected skill).
+  - `minExperience` / `maxExperience` (non-negative integers, inclusive range; `minExperience > maxExperience` rejected with `400 VALIDATION_ERROR`).
+  - `district` (`KeralaDistrict` enum of the 14 Kerala districts).
+  - `page` (positive integer >= `1`, default `1`), `limit` (positive integer `1..50`, default `20`).
+  - *(Planned for Club Management: `clubId` filtering and `currentClub` response field are not yet implemented; unknown query parameters return `400 VALIDATION_ERROR`.)*
+- **Filter Combination & Enforced Rules:**
+  - Different filter categories combine with **AND** semantics; when no filters are supplied, returns all eligible discoverable players ordered deterministically (`updatedAt DESC, id DESC`).
+  - Includes only `User.status = ACTIVE` (`erasureCompletedAt = null`) and `PlayerProfile.isDiscoverable = true`.
   - Mutually excludes any user with a `UserBlock` relationship with the requester (either `requester -> target` or `target -> requester`).
-  - Never returns `email`, `phoneNo`, `dateOfBirth`, or internal flags.
-- **Success Response (`200 OK`):** Paginated list of player summary cards (`userId`, `userName`, `displayName`, `profileImageUrl`, `district`, `experienceYears`, `positions`, `skills`, `currentClub: { id, name } | null`).
+  - Never returns `email`, `phoneNo`, `dateOfBirth`, `passwordHash`, or internal suspension/block metadata.
+- **Success Response (`200 OK`):** Standard paginated envelope (`data`: `[{ userId, userName, displayName, profileImage, location, experienceYears, district, positions, skills }]`, plus `pagination: { page, limit, totalItems, totalPages, hasNextPage, hasPreviousPage }` and `meta`).
 
 ---
 
@@ -1370,26 +1407,37 @@ User-to-user blocking (`UserBlock`) is directional and completely separate from 
 
 #### `POST /api/v1/users/blocks` — Block a User
 
-- **Purpose:** Create a directional `UserBlock` (`blocker_user_id = currentUser.id`, `blocked_user_id`, `blocked_at = now`).
-- **Authentication:** Required (`ACTIVE` user)
-- **Request Body:** `{ "blockedUserId": "target-user-uuid" }`
-- **Success Response (`201 Created`):** `{ "id": "...", "blockedUserId": "...", "blockedAt": "..." }`.
-- **Failure Cases:** `400 CANNOT_BLOCK_SELF`, `409 USER_ALREADY_BLOCKED`, `404 USER_NOT_FOUND`.
-- **Enforced Backend Effects:** Mutually excludes A and B from player discovery/search, denies B access to A's profile, blocks `ClubInvitation` between A and B, blocks `ClubJoinRequest` when requester and club manager have a block, blocks `ClubManagerTransfer` between A and B (either direction), and suppresses future 1-to-1 DMs and notifications—while preserving existing `ClubMembership`s and public club info.
+- **Purpose:** Create a directional `UserBlock` (`blocker_user_id = currentUser.id`, `blocked_user_id`, `blocked_at = now`). Does not create a reciprocal block (`B -> A`) and never modifies either user's `User.status` or role.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Request Body:** `{ "blockedUserId": "<target-user-uuid>" }` (strict schema; `blockerUserId` is derived solely from the authenticated token and extra body properties are rejected)
+- **Target Eligibility:** Target user must exist and be `ACTIVE` (with erasure not completed). Nonexistent, `PENDING_VERIFICATION`, `INACTIVE`, and administratively `BLOCKED` targets all return uniform `404 USER_NOT_FOUND` so administrative suspension and account state are never leaked.
+- **Success Response (`201 Created`):** Standard success envelope containing `{ "id": "<block-uuid>", "blockedUserId": "<target-user-uuid>", "blockedAt": "2026-12-29T10:00:00.000Z" }`.
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Missing/malformed `blockedUserId` UUID or unexpected body fields (e.g., client-supplied `blockerUserId`).
+  - `400 CANNOT_BLOCK_SELF`: Authenticated user attempted to block themselves (`blockerUserId === blockedUserId`).
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked access token.
+  - `403 ACCOUNT_NOT_VERIFIED` / `403 ACCOUNT_SUSPENDED` / `403 ACCOUNT_INACTIVE` / `403 ACCOUNT_ERASURE_PENDING`: Caller's own account is not `ACTIVE`.
+  - `404 USER_NOT_FOUND`: Target user does not exist or is not an eligible `ACTIVE` account.
+  - `409 USER_ALREADY_BLOCKED`: Duplicate directional `(blockerUserId, blockedUserId)` block already exists (including concurrent duplicate submissions).
+- **Enforced Backend Effects (Completed / Planned Across Module 2+):** Directional `UserBlock` never modifies `User.status`; downstream discovery/profile/club/chat endpoints enforce visibility and interaction restrictions while preserving existing `ClubMembership`s and public club info.
 
 #### `DELETE /api/v1/users/blocks/:blockedUserId` — Unblock a User
 
-- **Purpose:** Remove only the directional `UserBlock` created by `currentUser.id` for `blockedUserId`. Never reactivates or alters `User.status = BLOCKED`.
-- **Authentication:** Required (`ACTIVE` user)
-- **Success Response (`200 OK`):** `{ "unblockedUserId": "...", "unblocked": true }`.
-- **Failure Cases:** `404 BLOCK_RELATIONSHIP_NOT_FOUND`.
+- **Purpose:** Remove only the directional `UserBlock` created by `currentUser.id` for `blockedUserId`. Never removes an independent reverse block (`B -> A`), never allows deleting another user's block, and never reactivates or alters `User.status = BLOCKED`.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Path Parameters:** `blockedUserId` (valid UUID)
+- **Success Response (`200 OK`):** Standard success envelope containing `{ "unblockedUserId": "<target-user-uuid>", "unblocked": true }`.
+- **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Malformed `blockedUserId` UUID path parameter.
+  - `401 UNAUTHORIZED` / `403`: Missing/invalid JWT or non-`ACTIVE` caller.
+  - `404 BLOCK_RELATIONSHIP_NOT_FOUND`: No directional `UserBlock` exists from `currentUser.id` to `blockedUserId`.
 
 #### `GET /api/v1/users/blocks` — Retrieve Blocked Users
 
-- **Purpose:** Retrieve paginated list of users currently blocked by `currentUser.id`, returning **only** the minimal identifying fields needed to recognize and unblock them (`blockId`, `blockedUserId`, `userName`, `displayName`, `profileImageUrl`, `blockedAt`). Never exposes `bio`, `location`, `phoneNo`, `PlayerProfile`, or club details, and never restores general profile access.
-- **Authentication:** Required (`ACTIVE` user)
-- **Query Params:** `page`, `limit`.
-- **Success Response (`200 OK`):** Paginated list of `{ "blockId", "blockedUserId", "userName", "displayName", "profileImageUrl", "blockedAt" }`.
+- **Purpose:** Retrieve paginated list of users currently blocked by `currentUser.id`, ordered newest first (`blockedAt DESC`, `id DESC`), returning **only** the minimal identifying fields needed to recognize and unblock them (`blockId`, `blockedUserId`, `userName`, `displayName`, `profileImageUrl`, `blockedAt`). Never exposes another user's block list, and never exposes `email`, `phoneNo`, `dateOfBirth`, `passwordHash`, `bio`, `location`, `User.status`, suspension metadata, `PlayerProfile`, or club details. Does not restore general profile access.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Query Params:** `page` (positive integer >= 1, default `1`), `limit` (positive integer 1–50, default `20`); unknown query keys or non-integer values return `400 VALIDATION_ERROR`.
+- **Success Response (`200 OK`):** Standard paginated envelope (`data` items of `{ "blockId", "blockedUserId", "userName", "displayName", "profileImageUrl", "blockedAt" }` where profile fields are `null` if the target has no `UserProfile` row, plus `pagination`: `{ "page", "limit", "totalItems", "totalPages", "hasNextPage", "hasPreviousPage" }`).
 
 ---
 
@@ -1462,6 +1510,7 @@ TryTrial uses an application-level AWS S3 storage abstraction (`IFileStorageServ
 | `400` | `FILE_VALIDATION_FAILED` | Unsupported MIME/magic bytes or file size exceeds 5 MB / 10 MB limit |
 | `400` | `CANNOT_BLOCK_SELF` | User attempted to block their own account |
 | `401` | `UNAUTHORIZED` | Missing, malformed, or expired JWT access token |
+| `400` | `CANNOT_BLOCK_SELF` | Caller attempted to block their own user ID (`UserBlock`) |
 | `401` | `INVALID_CREDENTIALS` | Email or password incorrect on login |
 | `401` | `REFRESH_TOKEN_INVALID` | Refresh cookie missing, expired, or not found in Redis |
 | `401` | `REFRESH_TOKEN_REUSE_DETECTED` | Previously rotated refresh token reused; token family revoked |
@@ -1476,7 +1525,9 @@ TryTrial uses an application-level AWS S3 storage abstraction (`IFileStorageServ
 | `403` | `UNAUTHORIZED_CLUB_ACTION` | User is not the active `MANAGER` of the target club |
 | `403` | `USER_BLOCK_RESTRICTED` | Action disallowed due to directional `UserBlock` relationship |
 | `403` | `REMOVED_PLAYER_MUST_BE_INVITED` | Player previously `REMOVED` from club attempted self-service `ClubJoinRequest` |
-| `404` | `RESOURCE_NOT_FOUND` | Requested user, profile, club, application, invitation, join request, transfer, or block not found |
+| `404` | `RESOURCE_NOT_FOUND` | Requested profile, club, application, invitation, join request, or transfer not found |
+| `404` | `USER_NOT_FOUND` | Target user does not exist or is not an eligible `ACTIVE` account |
+| `404` | `BLOCK_RELATIONSHIP_NOT_FOUND` | Directional `UserBlock` owned by caller was not found |
 | `409` | `DUPLICATE_RESOURCE` | Generic uniqueness conflict (e.g., `USERNAME_TAKEN`, `DUPLICATE_PLAYER_POSITION`) |
 | `409` | `ACCOUNT_ALREADY_VERIFIED` | Account email address is already verified (`ACTIVE`) |
 | `409` | `EMAIL_ALREADY_REGISTERED` | Email already exists in `User` |
@@ -1533,7 +1584,7 @@ TryTrial uses an application-level AWS S3 storage abstraction (`IFileStorageServ
 | **File Uploads** | `POST` | `/api/v1/uploads/presign` | Generate AWS S3 presigned upload policy | Bearer JWT | `ACTIVE` user / Club `MANAGER` |
 | **Players** | `POST` | `/api/v1/players/profile` | Create optional `PlayerProfile` | Bearer JWT | `ACTIVE` user (no prior profile) |
 | **Players** | `GET` | `/api/v1/players/profile/me` | Retrieve own `PlayerProfile` | Bearer JWT | `ACTIVE` user (self) |
-| **Players** | `GET` | `/api/v1/players/:userId/profile` | Retrieve another user's `PlayerProfile` | Bearer JWT | `ACTIVE` user (`UserBlock` checked) |
+| **Players** | `GET` | `/api/v1/players/:userId/profile` | Retrieve another user's public `PlayerProfile` | Bearer JWT | `ACTIVE` user (`isDiscoverable = true`, `UserBlock` checked) |
 | **Players** | `PATCH` | `/api/v1/players/profile/me` | Update own player experience/district | Bearer JWT | `ACTIVE` user (self) |
 | **Players** | `PATCH` | `/api/v1/players/profile/me/visibility` | Toggle `is_discoverable` visibility | Bearer JWT | `ACTIVE` user (self) |
 | **Players** | `GET` | `/api/v1/players/positions` | List available playing positions | Bearer JWT | `ACTIVE` user |

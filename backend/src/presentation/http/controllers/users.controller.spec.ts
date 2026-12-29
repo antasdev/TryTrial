@@ -6,6 +6,7 @@ import { CancelAccountErasureUseCase } from "../../../application/use-cases/canc
 import { DeactivateOwnAccountUseCase } from "../../../application/use-cases/deactivate-own-account.use-case";
 import { GetAccountErasureStatusUseCase } from "../../../application/use-cases/get-account-erasure-status.use-case";
 import { GetOwnUserProfileUseCase } from "../../../application/use-cases/get-own-user-profile.use-case";
+import { GetPublicUserProfileUseCase } from "../../../application/use-cases/get-public-user-profile.use-case";
 import { RequestAccountErasureUseCase } from "../../../application/use-cases/request-account-erasure.use-case";
 import { UpdateOwnProfileImageUseCase } from "../../../application/use-cases/update-own-profile-image.use-case";
 import { UpdateOwnUserProfileUseCase } from "../../../application/use-cases/update-own-user-profile.use-case";
@@ -15,7 +16,9 @@ import {
   AccessTokenUnauthorizedException,
   AccountInactiveException,
   ErasureCancellationExpiredException,
+  ForbiddenActionException,
   UsernameTakenException,
+  UserNotFoundException,
   UserProfileNotFoundException,
   VerificationTokenInvalidException,
 } from "../../../domain/exceptions/domain.exception";
@@ -26,6 +29,9 @@ describe("UsersController", () => {
   let controller: UsersController;
   let getOwnUserProfileUseCase: jest.Mocked<
     Pick<GetOwnUserProfileUseCase, "execute">
+  >;
+  let getPublicUserProfileUseCase: jest.Mocked<
+    Pick<GetPublicUserProfileUseCase, "execute">
   >;
   let updateOwnUserProfileUseCase: jest.Mocked<
     Pick<UpdateOwnUserProfileUseCase, "execute">
@@ -65,6 +71,19 @@ describe("UsersController", () => {
   beforeEach(async () => {
     getOwnUserProfileUseCase = {
       execute: jest.fn().mockResolvedValue(baseProfile),
+    };
+    getPublicUserProfileUseCase = {
+      execute: jest.fn().mockResolvedValue({
+        id: baseProfile.id,
+        userId: baseProfile.userId,
+        userName: baseProfile.userName,
+        displayName: baseProfile.displayName,
+        profileImage: "public/users/550e8400-e29b-41d4-a716-446655440000/avatar.webp",
+        bio: baseProfile.bio,
+        location: baseProfile.location,
+        showOnlineStatus: false,
+        lastSeenAt: baseProfile.lastSeenAt,
+      }),
     };
     updateOwnUserProfileUseCase = {
       execute: jest.fn().mockResolvedValue({
@@ -119,6 +138,10 @@ describe("UsersController", () => {
         {
           provide: GetOwnUserProfileUseCase,
           useValue: getOwnUserProfileUseCase,
+        },
+        {
+          provide: GetPublicUserProfileUseCase,
+          useValue: getPublicUserProfileUseCase,
         },
         {
           provide: UpdateOwnUserProfileUseCase,
@@ -504,5 +527,83 @@ describe("UsersController", () => {
         { requestId: "req-cancel-expired" },
       ),
     ).rejects.toBeInstanceOf(ErasureCancellationExpiredException);
+  });
+
+  it("protects GET /users/:userId/profile with JwtAuthGuard, masks lastSeenAt when hidden, and never exposes private fields", async () => {
+    const publicGuards = Reflect.getMetadata(
+      GUARDS_METADATA,
+      UsersController.prototype.getPublicProfile,
+    ) as unknown[];
+    expect(publicGuards).toEqual([JwtAuthGuard]);
+
+    const targetId = "550e8400-e29b-41d4-a716-446655440001";
+    const response = await controller.getPublicProfile(
+      { userId: targetId },
+      {
+        requestId: "req-public-1",
+        user: {
+          userId: "550e8400-e29b-41d4-a716-446655440000",
+          email: "caller@example.com",
+          role: UserRole.USER,
+          status: AccountStatus.ACTIVE,
+        },
+      },
+    );
+
+    expect(getPublicUserProfileUseCase.execute).toHaveBeenCalledWith({
+      requesterUserId: "550e8400-e29b-41d4-a716-446655440000",
+      targetUserId: targetId,
+    });
+    expect(response.success).toBe(true);
+    expect(response.meta.requestId).toBe("req-public-1");
+    expect(response.data).toEqual({
+      id: "profile-uuid-1",
+      userName: "rahul_kerala",
+      displayName: "Rahul Menon",
+      profileImage:
+        "https://cdn.trytrial.dev/public/users/550e8400-e29b-41d4-a716-446655440000/avatar.webp",
+      bio: "Midfielder",
+      location: "Kochi, Kerala",
+      showOnlineStatus: false,
+      lastSeenAt: null,
+    });
+    expect("phoneNo" in response.data).toBe(false);
+    expect("dateOfBirth" in response.data).toBe(false);
+
+    getPublicUserProfileUseCase.execute.mockRejectedValueOnce(
+      new UserNotFoundException(),
+    );
+    await expect(
+      controller.getPublicProfile(
+        { userId: targetId },
+        {
+          requestId: "req-public-missing",
+          user: {
+            userId: "550e8400-e29b-41d4-a716-446655440000",
+            email: "caller@example.com",
+            role: UserRole.USER,
+            status: AccountStatus.ACTIVE,
+          },
+        },
+      ),
+    ).rejects.toBeInstanceOf(UserNotFoundException);
+
+    getPublicUserProfileUseCase.execute.mockRejectedValueOnce(
+      new ForbiddenActionException(),
+    );
+    await expect(
+      controller.getPublicProfile(
+        { userId: targetId },
+        {
+          requestId: "req-public-blocked",
+          user: {
+            userId: "550e8400-e29b-41d4-a716-446655440000",
+            email: "caller@example.com",
+            role: UserRole.USER,
+            status: AccountStatus.ACTIVE,
+          },
+        },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
   });
 });

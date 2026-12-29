@@ -1,15 +1,27 @@
 import '@testing-library/jest-dom/vitest';
 import { StrictMode } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
+import { createQueryClient } from './lib/queryClient';
 import { ApiServiceError, apiClient, readCookieValue } from './services/api';
 import { authService } from './services/auth.service';
+import { playerService } from './services/player.service';
 import { resetAuthSessionBootstrap, useAuthStore } from './store/auth.store';
 import { ACCOUNT_STATUS, USER_ROLE } from './types/auth.types';
+
+function createTestQueryClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 60_000, retry: false, gcTime: 0 },
+    mutations: { retry: false },
+  });
+  return client;
+}
 
 function LocationProbe() {
   const loc = useLocation();
@@ -45,10 +57,21 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
     const user = userEvent.setup();
     const loginSpy = vi.spyOn(authService, 'login');
 
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
+    );
+
     render(
-      <MemoryRouter initialEntries={['/login']}>
-        <AppRoutes />
-      </MemoryRouter>,
+      <QueryClientProvider client={createTestQueryClient()}>
+        <MemoryRouter initialEntries={['/login']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await user.click(
@@ -93,11 +116,22 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
       },
     });
 
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
+    );
+
     render(
-      <MemoryRouter initialEntries={['/passport?view=trials']}>
-        <AppRoutes />
-        <LocationProbe />
-      </MemoryRouter>,
+      <QueryClientProvider client={createTestQueryClient()}>
+        <MemoryRouter initialEntries={['/passport?view=trials']}>
+          <AppRoutes />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     // Unauthenticated user was redirected to /login
@@ -134,7 +168,9 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
       ).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/USER • No Player Profile/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/USER • No Player Profile/i),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/tryTrial player/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/create player profile/i)).not.toBeInTheDocument();
 
@@ -183,10 +219,21 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
           }),
       );
 
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
+    );
+
     render(
-      <MemoryRouter initialEntries={['/login']}>
-        <AppRoutes />
-      </MemoryRouter>,
+      <QueryClientProvider client={createTestQueryClient()}>
+        <MemoryRouter initialEntries={['/login']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await user.type(
@@ -264,10 +311,21 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
       }),
     );
 
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
+    );
+
     render(
-      <MemoryRouter initialEntries={['/login']}>
-        <AppRoutes />
-      </MemoryRouter>,
+      <QueryClientProvider client={createTestQueryClient()}>
+        <MemoryRouter initialEntries={['/login']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await user.type(
@@ -405,11 +463,22 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
       .spyOn(authService, 'logout')
       .mockResolvedValueOnce({ loggedOut: true });
 
+    vi.spyOn(playerService, 'getMyPlayerProfile').mockRejectedValueOnce(
+      new ApiServiceError({
+        statusCode: 404,
+        code: 'PLAYER_PROFILE_NOT_FOUND',
+        message: 'Player profile was not found.',
+        isNetworkError: false,
+      }),
+    );
+
     render(
       <StrictMode>
-        <MemoryRouter initialEntries={['/passport']}>
-          <AppRoutes />
-        </MemoryRouter>
+        <QueryClientProvider client={createTestQueryClient()}>
+          <MemoryRouter initialEntries={['/passport']}>
+            <AppRoutes />
+          </MemoryRouter>
+        </QueryClientProvider>
       </StrictMode>,
     );
 

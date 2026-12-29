@@ -118,8 +118,8 @@ Stores optional football-specific information about a player.
 |---|---|---|
 | id | UUID | Primary key |
 | user_id | UUID | Unique foreign key referencing User |
-| experience_years | INTEGER, nullable | Playing experience |
-| district | VARCHAR(100), nullable | Player's district |
+| experience_years | INTEGER, nullable | Playing experience (`>= 0` enforced in PostgreSQL) |
+| district | ENUM (`KeralaDistrict`), nullable | Player's district (fixed 14 Kerala districts) |
 | is_discoverable | BOOLEAN | Whether the player appears in player discovery |
 | created_at | TIMESTAMP | Creation time |
 | updated_at | TIMESTAMP | Last update time |
@@ -144,10 +144,24 @@ Stores available football playing positions.
 | Field | Type | Description |
 |---|---|---|
 | id | UUID | Primary key |
-| name | VARCHAR(100) | Position name |
-| code | VARCHAR(20) | Short position code |
+| name | VARCHAR(100) | Unique position name |
+| code | VARCHAR(20) | Unique short position code |
 
-Examples: Goalkeeper, Defender, Midfielder and Forward.
+**Approved Initial Position Catalog:**
+
+| Name | Code | Group |
+|---|---|---|
+| `Goalkeeper` | `GK` | Goalkeeper |
+| `Center Back` | `CB` | Defender |
+| `Left Back` | `LB` | Defender |
+| `Right Back` | `RB` | Defender |
+| `Wing Back` | `WB` | Defender |
+| `Defensive Midfielder` | `CDM` | Midfielder |
+| `Central Midfielder` | `CM` | Midfielder |
+| `Attacking Midfielder` | `CAM` | Midfielder |
+| `Left Winger` | `LW` | Forward |
+| `Right Winger` | `RW` | Forward |
+| `Striker` | `ST` | Forward |
 
 ### 4.5 PlayerPosition
 
@@ -163,7 +177,7 @@ Connects player profiles with their playing positions.
 **Rules:**
 
 - A player can have multiple positions.
-- A player should have no more than one primary position.
+- A player should have no more than one primary position (enforced in PostgreSQL via partial unique index `player_positions_one_primary_per_player_idx` where `is_primary = true`).
 - A player-position combination must not be duplicated.
 
 ### 4.6 Skill
@@ -173,7 +187,23 @@ Stores football skills that can be associated with players.
 | Field | Type | Description |
 |---|---|---|
 | id | UUID | Primary key |
-| name | VARCHAR(100) | Skill name |
+| name | VARCHAR(100) | Unique skill name |
+
+**Approved Initial Skill Catalog (18 skills, stored without category columns):**
+
+`First Touch`, `Dribbling`, `Short Passing`, `Long Passing`, `Crossing`, `Finishing`, `Set Pieces`, `Tackling`, `Interceptions`, `Heading`, `Shot Stopping`, `Distribution`, `Positioning`, `Vision`, `Pressing`, `Pace`, `Stamina`, `Physical Strength`.
+
+#### Catalog Seeding (`seed:catalog`)
+
+Populate or refresh the `positions` and `skills` catalogs idempotently using:
+
+```bash
+npm run seed:catalog
+```
+
+- Catalog seeding is separate from initial admin seeding (`npm run seed:admin`).
+- Executes inside a single PostgreSQL transaction using `Position.code` and `Skill.name` upserts (`onDelete: Restrict` foreign keys and existing UUIDs are preserved; rows are never deleted or recreated).
+- Loads environment configuration using the active `NODE_ENV` (`.env.development` in development, `.env` in production, or explicit `DOTENV_CONFIG_PATH`).
 
 ### 4.7 PlayerSkill
 
@@ -703,6 +733,9 @@ Indexes should support frequently used queries.
 | UserProfile | user_name | Username lookup |
 | PlayerProfile | district | District-based discovery |
 | PlayerProfile | is_discoverable | Filter discoverable players |
+| PlayerProfile | is_discoverable, district | Discoverable player filtering by district |
+| PlayerProfile | is_discoverable, experience_years | Discoverable player filtering by experience |
+| PlayerPosition | player_profile_id (partial: `is_primary = true`) | Enforce at most one primary position per player |
 | PlayerPosition | position_id | Search by position |
 | PlayerSkill | skill_id | Search by skill |
 | ManagerApplication | user_id, status | Applicant history and status |

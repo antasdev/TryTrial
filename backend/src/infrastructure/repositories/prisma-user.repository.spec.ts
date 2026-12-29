@@ -852,6 +852,75 @@ describe("PrismaUserRepository", () => {
     ).resolves.toBeNull();
   });
 
+  it("finds active public user profile without private fields or PlayerProfile filters", async () => {
+    const lastSeenAt = new Date("2026-12-20T12:00:00.000Z");
+    const userProfileFindFirst = jest
+      .fn<
+        Promise<Record<string, unknown> | null>,
+        [
+          {
+            where: Record<string, unknown>;
+            select: Record<string, unknown>;
+          },
+        ]
+      >()
+      .mockResolvedValueOnce({
+        id: "profile-uuid-1",
+        userId: "user-uuid-99",
+        userName: "arjun_kerala",
+        displayName: "Arjun Nair",
+        profileImage: "public/users/user-uuid-99/avatar.webp",
+        bio: "Center back",
+        location: "Kozhikode",
+        showOnlineStatus: true,
+        lastSeenAt,
+      })
+      .mockResolvedValueOnce(null);
+
+    const repo = new PrismaUserRepository({
+      userProfile: {
+        findFirst: userProfileFindFirst,
+      },
+    } as unknown as PrismaService);
+
+    const found = await repo.findPublicProfileByUserId("user-uuid-99");
+    expect(found).toEqual({
+      id: "profile-uuid-1",
+      userId: "user-uuid-99",
+      userName: "arjun_kerala",
+      displayName: "Arjun Nair",
+      profileImage: "public/users/user-uuid-99/avatar.webp",
+      bio: "Center back",
+      location: "Kozhikode",
+      showOnlineStatus: true,
+      lastSeenAt,
+    });
+    expect(userProfileFindFirst).toHaveBeenCalledWith({
+      where: {
+        userId: "user-uuid-99",
+        user: {
+          status: PrismaAccountStatus.ACTIVE,
+          erasureCompletedAt: null,
+        },
+      },
+      select: {
+        id: true,
+        userId: true,
+        userName: true,
+        displayName: true,
+        profileImage: true,
+        bio: true,
+        location: true,
+        showOnlineStatus: true,
+        lastSeenAt: true,
+      },
+    });
+
+    await expect(
+      repo.findPublicProfileByUserId("inactive-or-missing-id"),
+    ).resolves.toBeNull();
+  });
+
   it("updates only supplied profile fields, preserves UTC date-only values, clears nulls, and translates P2025/P2002", async () => {
     const createdAt = new Date("2026-12-10T08:00:00.000Z");
     const updatedAt = new Date("2026-12-22T09:00:00.000Z");

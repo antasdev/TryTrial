@@ -1,10 +1,13 @@
 import { AccountStatus } from "../enums/account-status.enum";
+import { UserRole } from "../enums/user-role.enum";
 import {
   AccountAlreadyVerifiedException,
   AccountErasurePendingException,
   AccountInactiveException,
   AccountNotVerifiedException,
   AccountSuspendedException,
+  ForbiddenActionException,
+  InvalidAccountStateException,
 } from "../exceptions/domain.exception";
 
 export interface AccountErasureLifecycleSnapshot {
@@ -110,5 +113,94 @@ export function assertAccountPendingVerification(
 
   if (account.status === AccountStatus.ACTIVE) {
     throw new AccountAlreadyVerifiedException();
+  }
+}
+
+export interface AdminSuspendEligibilitySnapshot {
+  userId: string;
+  role: UserRole;
+  status: AccountStatus;
+  erasureCompletedAt: Date | null;
+}
+
+export interface AdminReactivateEligibilitySnapshot {
+  role: UserRole;
+  status: AccountStatus;
+  emailVerifiedAt: Date | null;
+  erasureRequestedAt: Date | null;
+  erasureCancelledAt: Date | null;
+  erasureCompletedAt: Date | null;
+}
+
+/**
+ * Enforces administrative suspension rules: USER targets only, no self-suspension,
+ * no already-suspended targets, and no permanently erased accounts.
+ */
+export function assertAdminCanSuspendUser(
+  target: AdminSuspendEligibilitySnapshot,
+  actingAdminUserId: string,
+): void {
+  if (target.userId === actingAdminUserId) {
+    throw new ForbiddenActionException(
+      "Administrators cannot suspend their own account.",
+    );
+  }
+
+  if (target.role !== UserRole.USER) {
+    throw new ForbiddenActionException(
+      "Only USER accounts can be suspended via this operation.",
+    );
+  }
+
+  if (target.status === AccountStatus.BLOCKED) {
+    throw new InvalidAccountStateException("User account is already suspended.");
+  }
+
+  if (target.erasureCompletedAt !== null) {
+    throw new InvalidAccountStateException(
+      "Cannot suspend an account whose erasure has already completed.",
+    );
+  }
+}
+
+/**
+ * Enforces administrative reactivation rules: eligible BLOCKED or INACTIVE USER
+ * accounts only, preserving pending/completed erasure and email verification rules.
+ */
+export function assertAdminCanReactivateUser(
+  target: AdminReactivateEligibilitySnapshot,
+): void {
+  if (target.role !== UserRole.USER) {
+    throw new ForbiddenActionException(
+      "Only USER accounts can be reactivated via this operation.",
+    );
+  }
+
+  if (target.erasureCompletedAt !== null) {
+    throw new InvalidAccountStateException(
+      "Cannot reactivate an account whose erasure has already completed.",
+    );
+  }
+
+  if (target.erasureRequestedAt !== null && target.erasureCancelledAt === null) {
+    throw new InvalidAccountStateException(
+      "Cannot reactivate an account with a pending erasure request.",
+    );
+  }
+
+  if (
+    target.status === AccountStatus.PENDING_VERIFICATION ||
+    target.emailVerifiedAt === null
+  ) {
+    throw new InvalidAccountStateException(
+      "Cannot reactivate an account pending email verification.",
+    );
+  }
+
+  if (
+    target.status !== AccountStatus.BLOCKED &&
+    target.status !== AccountStatus.INACTIVE
+  ) {
+    throw new InvalidAccountStateException("User account is already active.");
   }
 }

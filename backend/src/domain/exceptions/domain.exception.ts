@@ -320,3 +320,31 @@ export class ErasureCancellationFinalizationException extends DomainException {
     );
   }
 }
+
+export class ForbiddenActionException extends DomainException {
+  constructor(message = "You do not have permission to perform this action.") {
+    super("FORBIDDEN", message, 403);
+  }
+}
+
+export class ResourceNotFoundException extends DomainException {
+  constructor(message = "The requested resource was not found.") {
+    super("RESOURCE_NOT_FOUND", message, 404);
+  }
+}
+
+export class InvalidAccountStateException extends DomainException {
+  constructor(message = "Account state does not permit this operation.") {
+    super("INVALID_ACCOUNT_STATE", message, 422);
+  }
+}
+
+export class AdminSessionRevocationUnavailableException extends DomainException {
+  constructor() {
+    super(
+      "SERVICE_UNAVAILABLE",
+      "User account status was updated to BLOCKED, but active session revocation in Redis could not be completed. Please retry or verify Redis availability.",
+      503,
+    );
+  }
+}

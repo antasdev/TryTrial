@@ -4,6 +4,7 @@ import { APP_GUARD } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { AppController } from "./app.controller";
 import { AppService } from "./app.service";
+import { AdminModule } from "./modules/admin/admin.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { NotificationsModule } from "./modules/notifications/notifications.module";
 import { QueuesModule } from "./modules/queues/queues.module";
@@ -28,6 +29,7 @@ const runtimeEnv = process.env.NODE_ENV ?? "development";
     QueuesModule.forRoot(),
     NotificationsModule,
     AuthModule,
+    AdminModule,
     UsersModule,
     UploadsModule,
   ],

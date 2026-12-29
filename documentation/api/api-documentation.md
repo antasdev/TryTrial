@@ -728,9 +728,9 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 #### `POST /api/v1/admin/users/:userId/suspend` — Admin Suspend User Account
 
-- **Purpose:** Administratively suspend a user account (`User.status = BLOCKED`, `blocked_at = now`, `blocked_by = adminId`), delete all Redis refresh sessions for `userId`, and set `auth:revoked_user:<userId>` in Redis for immediate API access denial. Completely separate from `UserBlock`.
+- **Purpose:** Administratively suspend an eligible `USER` account (`User.status = BLOCKED`, `blocked_at = now`, `blocked_by = adminId`), delete all Redis refresh sessions for `userId`, and set `auth:revoked_user:<userId>` in Redis for immediate API access denial. Completely separate from `UserBlock`.
 - **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
-- **Validation Rules:** `userId` must be a valid UUID v4; optional `reason` string (max `500` chars) for audit logging.
+- **Validation Rules:** `userId` must be a valid UUID v4; optional `reason` string (max `500` chars) for sanitized Pino audit logging only (never persisted in PostgreSQL).
 - **Request Body (optional reason for audit log):**
 ```json
 {
@@ -751,14 +751,16 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 }
 ```
 - **Failure Cases:**
-  - `400 INVALID_REQUEST` / `VALIDATION_ERROR`: Invalid `userId` UUID or invalid `reason` length.
+  - `400 INVALID_REQUEST` / `VALIDATION_ERROR`: Invalid `userId` UUID, unexpected body field, or invalid `reason` length (`> 500` chars).
   - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
-  - `403 FORBIDDEN`: Non-admin caller (`USER`) or self-suspension attempt.
+  - `403 FORBIDDEN`: Non-admin caller (`USER`), self-suspension attempt, or target account is an `ADMIN`.
   - `404 RESOURCE_NOT_FOUND`: Target `userId` does not exist.
+  - `422 INVALID_ACCOUNT_STATE`: Target account is already `BLOCKED` or has completed permanent erasure.
+  - `503 SERVICE_UNAVAILABLE`: Target account was updated to `BLOCKED` in PostgreSQL, but Redis session revocation failed (PostgreSQL enforcement remains fail-closed).
 
 #### `POST /api/v1/admin/users/:userId/reactivate` — Admin Reactivate User Account
 
-- **Purpose:** Reactivate an administratively suspended (`BLOCKED`) or deactivated (`INACTIVE`, provided erasure has not completed) user account (`User.status = ACTIVE`) and clear the Redis `auth:revoked_user:<userId>` flag. Does not alter any `UserBlock` records.
+- **Purpose:** Reactivate an eligible administratively suspended (`BLOCKED`) or deactivated (`INACTIVE`) `USER` account (`User.status = ACTIVE`, clearing `blocked_at = null` and `blocked_by = null`). Preserves the Redis `auth:revoked_user:<userId>` watermark so pre-suspension access tokens remain invalid while allowing fresh logins (`minIssuedAtMs > revokedBeforeMs`). Does not bypass pending or completed account erasure and does not alter any `UserBlock` records.
 - **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
 - **Validation Rules:** `userId` must be a valid UUID v4.
 - **Success Response (`200 OK`):**
@@ -775,9 +777,9 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 - **Failure Cases:**
   - `400 INVALID_REQUEST`: Invalid `userId` UUID.
   - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
-  - `403 FORBIDDEN`: Non-admin caller (`USER`).
+  - `403 FORBIDDEN`: Non-admin caller (`USER`), or target account is an `ADMIN`.
   - `404 RESOURCE_NOT_FOUND`: Target `userId` does not exist.
-  - `422 INVALID_ACCOUNT_STATE`: Account is `PENDING_VERIFICATION` (`email_verified_at = null`) or has completed permanent erasure (`erasureCompletedAt != null`).
+  - `422 INVALID_ACCOUNT_STATE`: Account is `ACTIVE`, `PENDING_VERIFICATION` (`email_verified_at = null`), has a pending erasure request (`erasureRequestedAt != null && erasureCancelledAt == null`), or has completed permanent erasure (`erasureCompletedAt != null`).
 
 ---
 

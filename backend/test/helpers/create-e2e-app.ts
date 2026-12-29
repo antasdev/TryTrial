@@ -26,6 +26,7 @@ import {
   VERIFICATION_STORE,
 } from "../../src/application/interfaces/verification-store.interface";
 import { ACCOUNT_LIFECYCLE_REPOSITORY } from "../../src/domain/repositories/account-lifecycle.repository.interface";
+import { ADMIN_USER_REPOSITORY } from "../../src/domain/repositories/admin-user.repository.interface";
 import { USER_REPOSITORY } from "../../src/domain/repositories/user.repository.interface";
 import { FakeEmailSender } from "../fakes/fake-email.sender";
 import { FakeFileStorageService } from "../fakes/fake-file-storage.service";
@@ -121,6 +122,8 @@ export async function createE2eApp(
     .overrideProvider(USER_REPOSITORY)
     .useValue(userRepository)
     .overrideProvider(ACCOUNT_LIFECYCLE_REPOSITORY)
+    .useValue(userRepository)
+    .overrideProvider(ADMIN_USER_REPOSITORY)
     .useValue(userRepository)
     .overrideProvider(VERIFICATION_STORE)
     .useValue(verificationStore)

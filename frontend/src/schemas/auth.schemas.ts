@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ApiValidationIssue } from '../types/auth.types';
 
 export const PASSWORD_RULES = {
   minLength: 8,
@@ -187,4 +188,144 @@ export function maskEmail(email: string): string {
     return `${localPart.slice(0, 2)}${'*'.repeat(localPart.length - 2)}${domainPart}`;
   }
   return `${localPart.slice(0, 2)}${'*'.repeat(Math.min(5, localPart.length - 3))}${localPart.slice(-1)}${domainPart}`;
+}
+
+export function extractValidationDetails(
+  details: unknown,
+): ApiValidationIssue[] {
+  if (!Array.isArray(details)) return [];
+  return details.filter(
+    (item): item is ApiValidationIssue =>
+      typeof item === 'object' &&
+      item !== null &&
+      'field' in item &&
+      'message' in item &&
+      typeof item.field === 'string' &&
+      typeof item.message === 'string',
+  );
+}
+
+const PUBLIC_AUTH_REDIRECT_EXCLUSIONS = new Set([
+  '/login',
+  '/register',
+  '/verify-email',
+  '/forgot-password',
+  '/reset-password',
+  '/account-erasure',
+  '/auth/google/callback',
+]);
+
+function parseSafeRelativeFromLocation(locationState: unknown): {
+  pathname: string;
+  destination: string;
+} | null {
+  if (typeof locationState !== 'object' || locationState === null) {
+    return null;
+  }
+
+  const from = (locationState as { from?: unknown }).from;
+  if (typeof from !== 'object' || from === null) {
+    return null;
+  }
+
+  const record = from as {
+    pathname?: unknown;
+    search?: unknown;
+    hash?: unknown;
+  };
+
+  if (typeof record.pathname !== 'string') {
+    return null;
+  }
+
+  const rawPathname = record.pathname.trim();
+  if (
+    !rawPathname.startsWith('/') ||
+    rawPathname.startsWith('//') ||
+    rawPathname.includes('\\') ||
+    /[\r\n\0]/.test(rawPathname)
+  ) {
+    return null;
+  }
+
+  const rawSearch =
+    typeof record.search === 'string' &&
+    record.search.startsWith('?') &&
+    !/[\r\n\0]/.test(record.search)
+      ? record.search
+      : '';
+
+  const rawHash =
+    typeof record.hash === 'string' &&
+    record.hash.startsWith('#') &&
+    !/[\r\n\0]/.test(record.hash)
+      ? record.hash
+      : '';
+
+  try {
+    const dummyOrigin = 'https://trytrial.local';
+    const parsed = new URL(`${rawPathname}${rawSearch}${rawHash}`, dummyOrigin);
+    if (
+      parsed.origin !== dummyOrigin ||
+      !parsed.pathname.startsWith('/') ||
+      parsed.pathname.startsWith('//')
+    ) {
+      return null;
+    }
+
+    return {
+      pathname: parsed.pathname,
+      destination: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRoutePath(pathname: string): string {
+  const trimmed = pathname.replace(/\/+$/, '');
+  return trimmed.length > 0 ? trimmed : '/';
+}
+
+export function resolveSafeAdminDestination(locationState: unknown): string {
+  const parsed = parseSafeRelativeFromLocation(locationState);
+  if (!parsed) {
+    return '/admin';
+  }
+
+  const normalizedPath = normalizeRoutePath(parsed.pathname);
+  const isApprovedAdminPath =
+    normalizedPath === '/admin' || normalizedPath.startsWith('/admin/');
+
+  if (!isApprovedAdminPath || normalizedPath === '/admin/login') {
+    return '/admin';
+  }
+
+  return parsed.destination;
+}
+
+export function resolveSafePostLoginDestination(
+  locationState: unknown,
+): string {
+  const parsed = parseSafeRelativeFromLocation(locationState);
+  if (!parsed) {
+    return '/passport';
+  }
+
+  const normalizedPath = normalizeRoutePath(parsed.pathname);
+  if (PUBLIC_AUTH_REDIRECT_EXCLUSIONS.has(normalizedPath)) {
+    return '/passport';
+  }
+
+  return parsed.destination;
+}
+
+export function isSafeInternalRedirectPath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    path.startsWith('/') &&
+    !path.startsWith('//') &&
+    !path.includes('\\') &&
+    !/[\r\n\0]/.test(path)
+  );
 }

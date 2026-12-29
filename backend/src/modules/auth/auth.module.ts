@@ -461,6 +461,7 @@ import { RedisModule } from "../redis/redis.module";
     HandleGoogleCallbackUseCase,
     AUTH_SESSION_STORE,
     OTP_SERVICE,
+    PASSWORD_HASHER,
     TOKEN_SERVICE,
     ERASURE_ACTION_TOKEN_STORE,
     RedisErasureActionTokenStore,

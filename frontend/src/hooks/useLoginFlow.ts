@@ -1,13 +1,17 @@
 import { useCallback, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { LoginFormValues } from '../schemas/auth.schemas';
+import {
+  extractValidationDetails,
+  isSafeInternalRedirectPath,
+  resolveSafePostLoginDestination,
+  type LoginFormValues,
+} from '../schemas/auth.schemas';
 import { ApiServiceError } from '../services/api';
 import {
   authService,
   mapGoogleOAuthErrorMessage,
 } from '../services/auth.service';
 import { useAuthStore } from '../store/auth.store';
-import type { ApiValidationIssue } from '../types/auth.types';
 import type { AccountErasurePendingErrorDetails } from '../types/profile.types';
 
 export interface LoginSubmitFeedback {
@@ -41,26 +45,6 @@ function extractErasurePendingDetails(
   };
 }
 
-interface RedirectLocationState {
-  from?: {
-    pathname?: string;
-    search?: string;
-  };
-}
-
-function extractValidationDetails(details: unknown): ApiValidationIssue[] {
-  if (!Array.isArray(details)) return [];
-  return details.filter(
-    (item): item is ApiValidationIssue =>
-      typeof item === 'object' &&
-      item !== null &&
-      'field' in item &&
-      'message' in item &&
-      typeof item.field === 'string' &&
-      typeof item.message === 'string',
-  );
-}
-
 export function useLoginFlow() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -86,21 +70,7 @@ export function useLoginFlow() {
   const logoutInFlightRef = useRef(false);
 
   const getPostLoginDestination = useCallback((): string => {
-    const state = (location.state as RedirectLocationState | null) ?? null;
-    const targetPath = state?.from?.pathname;
-    if (
-      targetPath &&
-      targetPath !== '/login' &&
-      targetPath !== '/register' &&
-      targetPath !== '/verify-email' &&
-      targetPath !== '/forgot-password' &&
-      targetPath !== '/reset-password' &&
-      targetPath !== '/account-erasure' &&
-      targetPath !== '/auth/google/callback'
-    ) {
-      return `${targetPath}${state?.from?.search ?? ''}`;
-    }
-    return '/passport';
+    return resolveSafePostLoginDestination(location.state);
   }, [location.state]);
 
   const submitLogin = useCallback(
@@ -217,23 +187,30 @@ export function useLoginFlow() {
     }
   }, [setCurrentUserProfile]);
 
-  const logout = useCallback(async (): Promise<void> => {
-    if (logoutInFlightRef.current) return;
-    logoutInFlightRef.current = true;
-    setIsLoggingOut(true);
+  const logout = useCallback(
+    async (redirectTo?: unknown): Promise<void> => {
+      if (logoutInFlightRef.current) return;
+      logoutInFlightRef.current = true;
+      setIsLoggingOut(true);
 
-    try {
-      await authService.logout();
-    } catch {
-      // Clear local session even if server cookie/session was already invalidated
-    } finally {
-      clearErasureSession();
-      clearAuthSession();
-      logoutInFlightRef.current = false;
-      setIsLoggingOut(false);
-      navigate('/login', { replace: true });
-    }
-  }, [clearAuthSession, clearErasureSession, navigate]);
+      const destination = isSafeInternalRedirectPath(redirectTo)
+        ? redirectTo
+        : '/login';
+
+      try {
+        await authService.logout();
+      } catch {
+        // Clear local session even if server cookie/session was already invalidated
+      } finally {
+        clearErasureSession();
+        clearAuthSession();
+        logoutInFlightRef.current = false;
+        setIsLoggingOut(false);
+        navigate(destination, { replace: true });
+      }
+    },
+    [clearAuthSession, clearErasureSession, navigate],
+  );
 
   const startGoogleAuth = useCallback((redirectPath?: string): void => {
     authService.startGoogleAuth(redirectPath);

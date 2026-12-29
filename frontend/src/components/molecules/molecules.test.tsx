@@ -113,6 +113,74 @@ describe('Molecular Components', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('Modal renders in a document.body portal with centered viewport overlay, focus trap, scroll lock, and focus restoration', async () => {
+    const user = userEvent.setup();
+    const { useState } = await import('react');
+
+    function ModalHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <div data-testid="transformed-ancestor" className="animate-fade-in-up">
+            <button type="button" onClick={() => setOpen(true)}>
+              Open Trigger
+            </button>
+            <Modal
+              isOpen={open}
+              title="Portal Dialog"
+              onClose={() => setOpen(false)}
+              footer={
+                <button type="button" onClick={() => setOpen(false)}>
+                  Confirm Action
+                </button>
+              }
+            >
+              <input aria-label="Dialog Input" />
+            </Modal>
+          </div>
+        </div>
+      );
+    }
+
+    render(<ModalHarness />);
+    const trigger = screen.getByRole('button', { name: /open trigger/i });
+    await user.click(trigger);
+
+    const overlay = screen.getByTestId('modal-overlay');
+    const dialog = screen.getByRole('dialog', { name: /portal dialog/i });
+
+    expect(overlay.parentElement).toBe(document.body);
+    expect(
+      screen.getByTestId('transformed-ancestor').contains(overlay),
+    ).toBe(false);
+    expect(overlay.className).toContain('fixed');
+    expect(overlay.className).toContain('inset-0');
+    expect(overlay.className).toContain('z-50');
+    expect(overlay.className).toContain('items-center');
+    expect(overlay.className).toContain('justify-center');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(dialog).toHaveFocus();
+
+    // Tab cycles strictly within modal controls
+    await user.tab();
+    expect(screen.getByRole('button', { name: /close dialog/i })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByLabelText(/dialog input/i)).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: /confirm action/i })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: /close dialog/i })).toHaveFocus();
+
+    // Escape closes and restores focus to trigger + releases body scroll lock
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: /portal dialog/i }),
+    ).not.toBeInTheDocument();
+    expect(document.body.style.overflow).toBe('');
+    expect(trigger).toHaveFocus();
+  });
+
   it('PasswordStrength renders score and requirement pills purely from props', () => {
     render(
       <PasswordStrength

@@ -10,10 +10,13 @@ import './App.css';
 import { Loader } from './components/atoms/Loader';
 import { SplashScreen } from './components/organisms/splash/SplashScreen';
 import { CenteredStatusTemplate } from './components/templates/CenteredStatusTemplate';
+import { AccountErasurePage } from './pages/AccountErasurePage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { GoogleAuthCallbackPage } from './pages/GoogleAuthCallbackPage';
 import { LoginPage } from './pages/LoginPage';
 import { PassportPage } from './pages/PassportPage';
+import { ProfileManagePage } from './pages/ProfileManagePage';
+import { ProfilePage } from './pages/ProfilePage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
@@ -35,12 +38,16 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   const location = useLocation();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const isRestoringSession = useAuthStore((state) => state.isRestoringSession);
+  const erasureSession = useAuthStore((state) => state.erasureSession);
 
   if (isRestoringSession) {
     return <SessionRestoreScreen />;
   }
 
   if (!isAuthenticated) {
+    if (erasureSession) {
+      return <Navigate to="/account-erasure" replace />;
+    }
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
@@ -66,6 +73,7 @@ function PublicAuthRoute({ children }: { children: ReactNode }) {
       state.from.pathname !== '/register' &&
       state.from.pathname !== '/forgot-password' &&
       state.from.pathname !== '/reset-password' &&
+      state.from.pathname !== '/account-erasure' &&
       state.from.pathname !== '/auth/google/callback'
         ? `${state.from.pathname}${state.from.search ?? ''}`
         : '/passport';
@@ -112,12 +120,29 @@ export function AppRoutes() {
         }
       />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/account-erasure" element={<AccountErasurePage />} />
       <Route path="/auth/google/callback" element={<GoogleAuthCallbackPage />} />
       <Route
         path="/passport"
         element={
           <ProtectedRoute>
             <PassportPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <ProtectedRoute>
+            <ProfilePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/profile/manage"
+        element={
+          <ProtectedRoute>
+            <ProfileManagePage />
           </ProtectedRoute>
         }
       />

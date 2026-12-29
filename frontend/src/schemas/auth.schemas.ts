@@ -23,31 +23,35 @@ export const strongPasswordSchema = z
     'Password must contain at least one special character.',
   );
 
+export const userNameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1, 'Username is required.')
+  .min(3, 'Username must be at least 3 characters long.')
+  .max(50, 'Username must not exceed 50 characters.')
+  .regex(
+    /^[a-z0-9_]+$/,
+    'Username may contain only letters, numbers, and underscores.',
+  )
+  .regex(/[a-z]/, 'Username must contain at least one letter.');
+
+export const displayNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Display name is required.')
+  .min(2, 'Display name must be at least 2 characters long.')
+  .max(100, 'Display name must not exceed 100 characters.')
+  .regex(/\p{L}/u, 'Display name must contain at least one letter.')
+  .regex(
+    /^[\p{L}\p{M}\s.'’-]+$/u,
+    'Display name may contain only letters, spaces, hyphens, apostrophes, and periods.',
+  );
+
 export const registerFormSchema = z
   .object({
-    userName: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .min(1, 'Username is required.')
-      .min(3, 'Username must be at least 3 characters long.')
-      .max(50, 'Username must not exceed 50 characters.')
-      .regex(
-        /^[a-z0-9_]+$/,
-        'Username may contain only letters, numbers, and underscores.',
-      )
-      .regex(/[a-z]/, 'Username must contain at least one letter.'),
-    displayName: z
-      .string()
-      .trim()
-      .min(1, 'Display name is required.')
-      .min(2, 'Display name must be at least 2 characters long.')
-      .max(100, 'Display name must not exceed 100 characters.')
-      .regex(/\p{L}/u, 'Display name must contain at least one letter.')
-      .regex(
-        /^[\p{L}\p{M}\s.'’-]+$/u,
-        'Display name may contain only letters, spaces, hyphens, apostrophes, and periods.',
-      ),
+    userName: userNameSchema,
+    displayName: displayNameSchema,
     email: z
       .string()
       .trim()

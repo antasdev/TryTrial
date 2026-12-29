@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { queryClient } from '../lib/queryClient';
 import {
   configureApiAuthHandlers,
   readCookieValue,
@@ -16,6 +17,13 @@ import {
   type VerificationStatusResult,
   type VerifyEmailResult,
 } from '../types/auth.types';
+import type {
+  AccountErasureSession,
+  AccountErasureStatusResult,
+  CancelAccountErasureResult,
+  OwnUserProfile,
+  RequestAccountErasureResult,
+} from '../types/profile.types';
 
 export interface AuthSessionUser {
   id: string;
@@ -53,6 +61,8 @@ interface AuthStoreState extends PersistedRegistrationState {
   isAuthenticated: boolean;
   isRestoringSession: boolean;
   sessionInitialized: boolean;
+  erasureSession: AccountErasureSession | null;
+  accountDeactivatedNotice: boolean;
   verifyError: string | null;
   verifyInfo: string | null;
   markSplashCompleted: () => void;
@@ -73,7 +83,20 @@ interface AuthStoreState extends PersistedRegistrationState {
   setAuthenticatedSession: (result: LoginResult) => void;
   setAccessToken: (accessToken: string, expiresInSeconds: number) => void;
   setCurrentUserProfile: (profile: CurrentUserResult) => void;
+  syncCurrentUserSummary: (profile: OwnUserProfile) => void;
   clearAuthSession: () => void;
+  markAccountDeactivated: () => void;
+  clearAccountDeactivatedNotice: () => void;
+  setErasureSessionFromRequest: (result: RequestAccountErasureResult) => void;
+  setErasureSessionFromLoginError: (details: {
+    erasureRequestedAt: string;
+    erasureScheduledAt: string;
+    erasureActionToken?: string | null;
+  }) => void;
+  applyErasureStatusResult: (result: AccountErasureStatusResult) => void;
+  applyErasureCancelResult: (result: CancelAccountErasureResult) => void;
+  invalidateErasureToken: () => void;
+  clearErasureSession: () => void;
   restoreSession: () => Promise<boolean>;
 }
 
@@ -143,6 +166,8 @@ export const useAuthStore = create<AuthStoreState>()(
       isAuthenticated: false,
       isRestoringSession: false,
       sessionInitialized: false,
+      erasureSession: null,
+      accountDeactivatedNotice: false,
       verifyError: null,
       verifyInfo: null,
 
@@ -246,7 +271,9 @@ export const useAuthStore = create<AuthStoreState>()(
           verifyInfo: null,
         }),
 
-      setAuthenticatedSession: (result) =>
+      setAuthenticatedSession: (result) => {
+        // Clear any prior user's cached server queries when starting a new login session.
+        queryClient.clear();
         set({
           accessToken: result.accessToken,
           accessTokenExpiresAtMs: Date.now() + result.expiresInSeconds * 1000,
@@ -254,7 +281,10 @@ export const useAuthStore = create<AuthStoreState>()(
           isAuthenticated: true,
           isRestoringSession: false,
           sessionInitialized: true,
-        }),
+          erasureSession: null,
+          accountDeactivatedNotice: false,
+        });
+      },
 
       setAccessToken: (accessToken, expiresInSeconds) =>
         set({
@@ -262,15 +292,39 @@ export const useAuthStore = create<AuthStoreState>()(
           accessTokenExpiresAtMs: Date.now() + expiresInSeconds * 1000,
         }),
 
-      setCurrentUserProfile: (profile) =>
+      setCurrentUserProfile: (profile) => {
+        const previousUserId = get().currentUser?.id;
+        // Preserve cache on normal session restoration/refresh; clear only on account switch.
+        if (previousUserId && previousUserId !== profile.id) {
+          queryClient.clear();
+        }
         set({
           currentUser: mapCurrentUserToSessionUser(profile),
           isAuthenticated: true,
           sessionInitialized: true,
-        }),
+        });
+      },
+
+      syncCurrentUserSummary: (profile) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.id !== profile.id) {
+          return;
+        }
+        set({
+          currentUser: {
+            ...currentUser,
+            userName: profile.userName,
+            displayName: profile.displayName,
+            profileImageUrl: profile.profileImage,
+            location: profile.location,
+            showOnlineStatus: profile.showOnlineStatus,
+          },
+        });
+      },
 
       clearAuthSession: () => {
         resetApiRefreshState();
+        queryClient.clear();
         set({
           accessToken: null,
           accessTokenExpiresAtMs: null,
@@ -280,6 +334,85 @@ export const useAuthStore = create<AuthStoreState>()(
           sessionInitialized: true,
         });
       },
+
+      markAccountDeactivated: () =>
+        set({
+          accountDeactivatedNotice: true,
+        }),
+
+      clearAccountDeactivatedNotice: () =>
+        set({
+          accountDeactivatedNotice: false,
+        }),
+
+      setErasureSessionFromRequest: (result) =>
+        set({
+          erasureSession: {
+            erasureActionToken: result.erasureActionToken,
+            erasureRequestedAt: result.erasureRequestedAt,
+            erasureScheduledAt: result.erasureScheduledAt,
+            erasureStatus: result.erasureStatus,
+            erasureCancelledAt: null,
+            erasureCompletedAt: null,
+            accountStatus: result.status,
+          },
+        }),
+
+      setErasureSessionFromLoginError: (details) =>
+        set({
+          erasureSession: {
+            erasureActionToken:
+              typeof details.erasureActionToken === 'string' &&
+              details.erasureActionToken.trim().length > 0
+                ? details.erasureActionToken.trim()
+                : null,
+            erasureRequestedAt: details.erasureRequestedAt,
+            erasureScheduledAt: details.erasureScheduledAt,
+            erasureStatus: 'PENDING',
+            erasureCancelledAt: null,
+            erasureCompletedAt: null,
+            accountStatus: ACCOUNT_STATUS.INACTIVE,
+          },
+        }),
+
+      applyErasureStatusResult: (result) =>
+        set((state) => ({
+          erasureSession: {
+            erasureActionToken: state.erasureSession?.erasureActionToken ?? null,
+            erasureRequestedAt: result.erasureRequestedAt,
+            erasureScheduledAt: result.erasureScheduledAt,
+            erasureStatus: result.erasureStatus,
+            erasureCancelledAt: result.erasureCancelledAt,
+            erasureCompletedAt: result.erasureCompletedAt,
+            accountStatus: state.erasureSession?.accountStatus ?? null,
+          },
+        })),
+
+      applyErasureCancelResult: (result) =>
+        set((state) => ({
+          erasureSession: {
+            // Single-use token is consumed by the backend on cancellation
+            erasureActionToken: null,
+            erasureRequestedAt: state.erasureSession?.erasureRequestedAt ?? null,
+            erasureScheduledAt: null,
+            erasureStatus: result.erasureStatus,
+            erasureCancelledAt: result.erasureCancelledAt,
+            erasureCompletedAt: null,
+            accountStatus: result.accountStatus,
+          },
+        })),
+
+      invalidateErasureToken: () =>
+        set((state) => ({
+          erasureSession: state.erasureSession
+            ? {
+                ...state.erasureSession,
+                erasureActionToken: null,
+              }
+            : null,
+        })),
+
+      clearErasureSession: () => set({ erasureSession: null }),
 
       restoreSession: async () => {
         if (get().isAuthenticated && get().accessToken) {

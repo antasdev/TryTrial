@@ -10,7 +10,7 @@ export interface AuthFooterProps {
 }
 
 export function AuthFooter({
-  verificationText = 'VERIFIED BY CERTIFIED FOOTBALL SCOUTS',
+  verificationText = 'SECURE TRYTRIAL ACCOUNT AUTHENTICATION',
   promptText,
   linkLabel,
   linkTo,

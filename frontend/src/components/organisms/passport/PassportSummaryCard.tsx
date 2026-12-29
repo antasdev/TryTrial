@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
+import { LogOut, RefreshCw, ShieldCheck, User, UserCheck } from 'lucide-react';
 import { useLoginFlow } from '../../../hooks/useLoginFlow';
 import { Alert } from '../../atoms/Alert';
 import { Button } from '../../atoms/Button';
 import { Card } from '../../atoms/Card';
 import { AuthHeader } from '../../molecules/AuthHeader';
+import { ButtonLink } from '../../molecules/ButtonLink';
 
 export function PassportSummaryCard() {
   const {
@@ -32,8 +33,8 @@ export function PassportSummaryCard() {
   return (
     <Card tone="success">
       <AuthHeader
-        title="DIGITAL FOOTBALL PASSPORT"
-        subtitle="Authenticated TryTrial player account session."
+        title="ACCOUNT OVERVIEW"
+        subtitle="Authenticated TryTrial user account session."
         badgeText={currentUser?.status ?? 'ACTIVE'}
         badgeTone="emerald"
       />
@@ -58,7 +59,7 @@ export function PassportSummaryCard() {
             </div>
             <div className="min-w-0">
               <p className="truncate font-display text-xl font-bold uppercase tracking-wide text-text-primary">
-                {currentUser?.displayName || 'TryTrial Player'}
+                {currentUser?.displayName || 'TryTrial User'}
               </p>
               {currentUser?.userName ? (
                 <p className="text-xs text-text-secondary">
@@ -79,19 +80,29 @@ export function PassportSummaryCard() {
             </div>
             <div>
               <dt className="text-[10px] font-semibold tracking-[0.1em] uppercase text-text-muted">
-                ROLE &amp; PROFILE
+                ROLE &amp; PLAYER PROFILE
               </dt>
               <dd className="mt-0.5 text-text-primary">
                 {currentUser?.role ?? 'USER'} •{' '}
                 {currentUser?.hasPlayerProfile
-                  ? 'Profile Active'
-                  : 'Passport Ready'}
+                  ? 'Player Profile Active'
+                  : 'No Player Profile'}
               </dd>
             </div>
           </dl>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row">
+          <ButtonLink
+            to="/profile"
+            variant="outline"
+            size="lg"
+            className="flex-1"
+            leftIcon={<User className="h-4 w-4" aria-hidden="true" />}
+          >
+            VIEW PROFILE
+          </ButtonLink>
+
           <Button
             variant="secondary"
             size="lg"

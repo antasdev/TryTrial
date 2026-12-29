@@ -8,11 +8,37 @@ import {
 } from '../services/auth.service';
 import { useAuthStore } from '../store/auth.store';
 import type { ApiValidationIssue } from '../types/auth.types';
+import type { AccountErasurePendingErrorDetails } from '../types/profile.types';
 
 export interface LoginSubmitFeedback {
   bannerError: string | null;
   unverifiedEmail: string | null;
   fieldErrors: Partial<Record<keyof LoginFormValues, string>>;
+}
+
+function extractErasurePendingDetails(
+  details: unknown,
+): AccountErasurePendingErrorDetails | null {
+  if (typeof details !== 'object' || details === null) {
+    return null;
+  }
+
+  const record = details as Record<string, unknown>;
+  if (
+    typeof record.erasureRequestedAt !== 'string' ||
+    typeof record.erasureScheduledAt !== 'string'
+  ) {
+    return null;
+  }
+
+  return {
+    erasureRequestedAt: record.erasureRequestedAt,
+    erasureScheduledAt: record.erasureScheduledAt,
+    ...(typeof record.erasureActionToken === 'string' &&
+    record.erasureActionToken.trim().length > 0
+      ? { erasureActionToken: record.erasureActionToken.trim() }
+      : {}),
+  };
 }
 
 interface RedirectLocationState {
@@ -46,6 +72,8 @@ export function useLoginFlow() {
     setAuthenticatedSession,
     setCurrentUserProfile,
     setPendingRecoveryEmail,
+    setErasureSessionFromLoginError,
+    clearErasureSession,
     clearAuthSession,
     resetRegistrationFlow,
   } = useAuthStore();
@@ -67,6 +95,7 @@ export function useLoginFlow() {
       targetPath !== '/verify-email' &&
       targetPath !== '/forgot-password' &&
       targetPath !== '/reset-password' &&
+      targetPath !== '/account-erasure' &&
       targetPath !== '/auth/google/callback'
     ) {
       return `${targetPath}${state?.from?.search ?? ''}`;
@@ -116,6 +145,20 @@ export function useLoginFlow() {
           };
         }
 
+        if (apiError.code === 'ACCOUNT_ERASURE_PENDING') {
+          const erasureDetails = extractErasurePendingDetails(apiError.details);
+          if (erasureDetails) {
+            setErasureSessionFromLoginError(erasureDetails);
+          } else {
+            setErasureSessionFromLoginError({
+              erasureRequestedAt: '',
+              erasureScheduledAt: '',
+            });
+          }
+          navigate('/account-erasure', { replace: true });
+          return { bannerError: null, unverifiedEmail: null, fieldErrors };
+        }
+
         if (apiError.code === 'VALIDATION_ERROR') {
           const issues = extractValidationDetails(apiError.details);
           for (const issue of issues) {
@@ -146,6 +189,7 @@ export function useLoginFlow() {
       navigate,
       resetRegistrationFlow,
       setAuthenticatedSession,
+      setErasureSessionFromLoginError,
     ],
   );
 
@@ -167,7 +211,7 @@ export function useLoginFlow() {
       if (error instanceof ApiServiceError) {
         return error.message;
       }
-      return 'Unable to load player profile.';
+      return 'Unable to load account details.';
     } finally {
       setIsRefreshingProfile(false);
     }
@@ -183,12 +227,13 @@ export function useLoginFlow() {
     } catch {
       // Clear local session even if server cookie/session was already invalidated
     } finally {
+      clearErasureSession();
       clearAuthSession();
       logoutInFlightRef.current = false;
       setIsLoggingOut(false);
       navigate('/login', { replace: true });
     }
-  }, [clearAuthSession, navigate]);
+  }, [clearAuthSession, clearErasureSession, navigate]);
 
   const startGoogleAuth = useCallback((redirectPath?: string): void => {
     authService.startGoogleAuth(redirectPath);

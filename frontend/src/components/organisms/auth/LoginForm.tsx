@@ -4,6 +4,7 @@ import { ArrowRight, Mail } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useLoginFlow } from '../../../hooks/useLoginFlow';
+import { useAuthStore } from '../../../store/auth.store';
 import {
   loginFormSchema,
   type LoginFormValues,
@@ -20,6 +21,8 @@ import { PasswordInput } from '../../molecules/PasswordInput';
 interface LoginLocationState {
   emailVerified?: boolean;
   verifiedEmail?: string;
+  accountDeactivated?: boolean;
+  erasureCancelled?: boolean;
   from?: {
     pathname?: string;
     search?: string;
@@ -38,6 +41,12 @@ export function LoginForm() {
     resolveOAuthErrorMessage,
     isLoggingIn,
   } = useLoginFlow();
+  const accountDeactivatedNotice = useAuthStore(
+    (state) => state.accountDeactivatedNotice,
+  );
+  const clearAccountDeactivatedNotice = useAuthStore(
+    (state) => state.clearAccountDeactivatedNotice,
+  );
 
   const [serverError, setServerError] = useState<string | null>(() =>
     resolveOAuthErrorMessage(searchParams.get('oauthError')),
@@ -79,6 +88,7 @@ export function LoginForm() {
   const onSubmit = async (values: LoginFormValues): Promise<void> => {
     setServerError(null);
     setUnverifiedEmail(null);
+    clearAccountDeactivatedNotice();
 
     const feedback = await submitLogin(values);
 
@@ -102,15 +112,30 @@ export function LoginForm() {
   return (
     <Card>
       <AuthHeader
-        title="PLAYER SIGN IN"
-        subtitle="Access your verified TryTrial Digital Football Passport."
-        badgeText="SCOUT PORTAL"
+        title="SIGN IN TO TRYTRIAL"
+        subtitle="Access your TryTrial user account and profile."
+        badgeText="ACCOUNT PORTAL"
       />
 
       {routeState?.emailVerified && !serverError ? (
         <Alert variant="success" className="mt-5">
           Your email has been verified and your TryTrial account is active. Sign
           in below to continue.
+        </Alert>
+      ) : null}
+
+      {(routeState?.accountDeactivated || accountDeactivatedNotice) &&
+      !serverError ? (
+        <Alert variant="info" className="mt-5">
+          Your TryTrial account has been deactivated and you have been signed
+          out. Normal access is unavailable while the account remains inactive.
+        </Alert>
+      ) : null}
+
+      {routeState?.erasureCancelled && !serverError ? (
+        <Alert variant="success" className="mt-5">
+          Your pending account erasure request was cancelled and your TryTrial
+          account is active again. Sign in below to continue.
         </Alert>
       ) : null}
 
@@ -177,7 +202,7 @@ export function LoginForm() {
           rightIcon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}
           className="mt-2"
         >
-          SIGN IN TO PASSPORT
+          SIGN IN
         </Button>
 
         <GoogleAuthButton

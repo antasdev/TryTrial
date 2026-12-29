@@ -52,7 +52,7 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
     );
 
     await user.click(
-      screen.getByRole('button', { name: /sign in to passport/i }),
+      screen.getByRole('button', { name: /^sign in$/i }),
     );
 
     await waitFor(() => {
@@ -64,7 +64,7 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
     await user.type(screen.getByLabelText(/email address/i), 'not-an-email');
     await user.type(screen.getByLabelText(/^password\s*\*?$/i), 'Secret123!');
     await user.click(
-      screen.getByRole('button', { name: /sign in to passport/i }),
+      screen.getByRole('button', { name: /^sign in$/i }),
     );
 
     await waitFor(() => {
@@ -102,8 +102,9 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
 
     // Unauthenticated user was redirected to /login
     expect(
-      screen.getByRole('heading', { name: /player sign in/i }),
+      screen.getByRole('heading', { name: /sign in to trytrial/i }),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/player sign in/i)).not.toBeInTheDocument();
 
     await user.type(
       screen.getByLabelText(/email address/i),
@@ -114,7 +115,7 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
       'Athletic_Pro2026#',
     );
     await user.click(
-      screen.getByRole('button', { name: /sign in to passport/i }),
+      screen.getByRole('button', { name: /^sign in$/i }),
     );
 
     await waitFor(() => {
@@ -128,10 +129,14 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
       expect(
         screen.getByRole('heading', {
           level: 2,
-          name: /digital football passport/i,
+          name: /account overview/i,
         }),
       ).toBeInTheDocument();
     });
+
+    expect(screen.getByText(/USER • No Player Profile/i)).toBeInTheDocument();
+    expect(screen.queryByText(/tryTrial player/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/create player profile/i)).not.toBeInTheDocument();
 
     expect(screen.getByTestId('location-probe')).toHaveTextContent(
       '/passport?view=trials',
@@ -194,7 +199,7 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
     );
 
     const submitBtn = screen.getByRole('button', {
-      name: /sign in to passport/i,
+      name: /^sign in$/i,
     });
     await user.click(submitBtn);
 
@@ -241,7 +246,7 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
       expect(
         screen.getByRole('heading', {
           level: 2,
-          name: /digital football passport/i,
+          name: /account overview/i,
         }),
       ).toBeInTheDocument();
     });
@@ -274,7 +279,7 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
       'Athletic_Pro2026#',
     );
     await user.click(
-      screen.getByRole('button', { name: /sign in to passport/i }),
+      screen.getByRole('button', { name: /^sign in$/i }),
     );
 
     await waitFor(() => {
@@ -411,7 +416,7 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
     expect(
       screen.getByRole('heading', {
         level: 2,
-        name: /digital football passport/i,
+        name: /account overview/i,
       }),
     ).toBeInTheDocument();
 
@@ -423,7 +428,7 @@ describe('TryTrial Login, Session Management & Protected Routes', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: /player sign in/i }),
+        screen.getByRole('heading', { name: /sign in to trytrial/i }),
       ).toBeInTheDocument();
     });
 

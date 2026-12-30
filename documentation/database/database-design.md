@@ -690,27 +690,29 @@ The database should enforce the following rules wherever possible.
 - `UserProfile.user_name` must be unique.
 - `UserProfile.user_id` must be unique.
 - `PlayerProfile.user_id` must be unique.
-- `Club(name, district)` must be unique as a composite constraint.
+- `Club(name, district)` must be unique as a composite constraint (`clubs_name_district_key`).
 - A player-position combination must not be duplicated.
 - A player-skill combination must not be duplicated.
 - `UserBlock(blocker_user_id, blocked_user_id)` must be unique.
-- A user must not have duplicate `PENDING` join requests for the same club.
-- A club must not send duplicate `PENDING` invitations to the same user (`ClubInvitation(club_id, invited_user_id)` where `status = 'PENDING'`).
-- A club must not have more than one `PENDING` manager transfer (`ClubManagerTransfer(club_id)` where `status = 'PENDING'`).
+- A user must not have duplicate `PENDING` manager applications (`manager_applications_one_pending_per_user_idx` partial unique index where `status = 'PENDING'`).
+- A `club_id` linked on `ManagerApplication` must be unique (`manager_applications_one_club_per_application_idx` partial unique index where `club_id IS NOT NULL`).
+- A user must not have duplicate `PENDING` join requests for the same club (`club_join_requests_one_pending_per_club_user_idx` partial unique index where `status = 'PENDING'`).
+- A club must not send duplicate `PENDING` invitations to the same user (`club_invitations_one_pending_per_club_user_idx` partial unique index on `(club_id, invited_user_id)` where `status = 'PENDING'`).
+- A club must not have more than one `PENDING` manager transfer (`club_manager_transfers_one_pending_per_club_idx` partial unique index on `club_id` where `status = 'PENDING'`).
 
 ### 7.2 Active membership constraints
 
-- A user must have no more than one active club membership across all clubs.
-- A club must have no more than one active manager membership.
+- A user must have no more than one active club membership across all clubs (`club_memberships_one_active_per_user_idx` partial unique index on `user_id` where `status = 'ACTIVE'`).
+- A club must have no more than one active manager membership (`club_memberships_one_active_manager_per_club_idx` partial unique index on `club_id` where `role = 'MANAGER' AND status = 'ACTIVE'`).
 - Each club must have exactly one active manager as a business invariant.
 - A manager must also have an active membership in the managed club.
-- Historical membership rows must be retained.
+- Historical membership rows must be retained (`LEFT`, `REMOVED`).
 
-Partial unique indexes can enforce the “at most one” active membership rules in PostgreSQL. These may need custom Prisma migrations. The “exactly one active manager” rule also requires transactional application logic because a normal unique index cannot guarantee that every club always has a manager.
+These partial unique indexes are implemented in the custom Prisma migration SQL (`20261230034218_add_module3_club_management`) alongside `CHECK` constraints (`club_invitations_no_self_invite_chk`, `club_invitations_expires_after_created_chk`, `club_manager_transfers_no_self_transfer_chk`, `club_manager_transfers_expires_after_requested_chk`). The “exactly one active manager” rule also requires transactional application logic (coming in Phases 3C–3E) because a normal unique index cannot guarantee that every active club always has a manager.
 
 ### 7.3 Other integrity rules
 
-- Use foreign keys to maintain valid relationships.
+- Use foreign keys to maintain valid relationships (`ON DELETE RESTRICT` on `User`/`Club` ownership and membership history references; `ON DELETE SET NULL` on nullable reviewer/remover audit references `reviewed_by` and `removed_by`).
 - Prevent a user from blocking themselves.
 - Ensure manager applications are reviewed by an admin.
 - Ensure join requests are reviewed only by the manager of the relevant club.
@@ -740,14 +742,25 @@ Indexes should support frequently used queries.
 | PlayerSkill | skill_id | Search by skill |
 | ManagerApplication | user_id, status | Applicant history and status |
 | ManagerApplication | status, created_at | Admin pending application list |
+| ManagerApplication | user_id (partial: `status = 'PENDING'`) | Enforce at most one pending application per user |
+| ManagerApplication | club_id (partial: `club_id IS NOT NULL`) | Enforce one-to-one link when `club_id` is populated |
 | Club | district | Club discovery |
+| Club | status, district | Active club filtering by district |
+| Club | created_by | Creator reference lookup |
 | Club | name, district | Club name and district lookup; also enforce composite uniqueness |
 | ClubMembership | user_id, status | Active membership lookup |
 | ClubMembership | club_id, status | Club member listing |
+| ClubMembership | user_id (partial: `status = 'ACTIVE'`) | Enforce at most one active club membership per user |
+| ClubMembership | club_id (partial: `role = 'MANAGER' AND status = 'ACTIVE'`) | Enforce at most one active manager per club |
 | ClubInvitation | invited_user_id, status | Pending invitations |
+| ClubInvitation | club_id, status | Sent club invitations |
+| ClubInvitation | club_id, invited_user_id (partial: `status = 'PENDING'`) | Enforce max one pending invitation per `(club_id, invited_user_id)` |
 | ClubJoinRequest | club_id, status | Manager's pending join requests |
 | ClubJoinRequest | user_id, status | User's join-request history |
+| ClubJoinRequest | club_id, user_id (partial: `status = 'PENDING'`) | Enforce max one pending join request per `(club_id, user_id)` |
 | ClubManagerTransfer | club_id, status | Pending transfer lookup |
+| ClubManagerTransfer | new_manager_id, status | Proposed new manager lookup |
+| ClubManagerTransfer | club_id (partial: `status = 'PENDING'`) | Enforce max one pending manager transfer per club |
 | UserBlock | blocker_user_id, blocked_user_id | Check whether a user has blocked another user |
 | UserBlock | blocked_user_id | Find users who have blocked a user |
 

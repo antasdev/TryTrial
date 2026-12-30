@@ -1,5 +1,6 @@
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
+import type { ClubMembershipRole } from "../../../domain/enums/club-membership-role.enum";
 import {
   KERALA_DISTRICTS,
   type KeralaDistrict,
@@ -274,6 +275,7 @@ export const DiscoverPlayersQuerySchema = z
       max: MAX_PG_INT32,
     }).optional(),
     district: DistrictSchema.optional(),
+    clubId: createUuidSchema("Club ID").optional(),
     page: parseStrictIntegerQuery("Page", {
       min: 1,
       defaultValue: 1,
@@ -317,6 +319,13 @@ export interface PlayerSkillResponseDto {
   name: string;
 }
 
+export interface PlayerCurrentClubResponseDto {
+  clubId: string;
+  clubName: string;
+  role: ClubMembershipRole;
+  joinedAt: string;
+}
+
 export interface PlayerProfileResponseDto {
   id: string;
   experienceYears: number | null;
@@ -324,7 +333,7 @@ export interface PlayerProfileResponseDto {
   isDiscoverable: boolean;
   positions: PlayerPositionResponseDto[];
   skills: PlayerSkillResponseDto[];
-  currentClub: null;
+  currentClub: PlayerCurrentClubResponseDto | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -355,6 +364,7 @@ export interface PublicPlayerProfileResponseDto {
   district: KeralaDistrict | null;
   positions: PlayerPositionResponseDto[];
   skills: PlayerSkillResponseDto[];
+  currentClub: PlayerCurrentClubResponseDto | null;
   isDiscoverable: boolean;
   createdAt: string;
   updatedAt: string;
@@ -370,4 +380,5 @@ export interface PlayerDiscoveryItemResponseDto {
   district: KeralaDistrict | null;
   positions: PlayerPositionResponseDto[];
   skills: PlayerSkillResponseDto[];
+  currentClub: PlayerCurrentClubResponseDto | null;
 }

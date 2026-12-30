@@ -49,6 +49,7 @@ export class UploadsController {
       purpose: body.purpose,
       contentType: body.contentType,
       fileSize: body.fileSize,
+      ...(body.clubId !== undefined ? { clubId: body.clubId } : {}),
     });
 
     return {

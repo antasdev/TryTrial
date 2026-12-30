@@ -1,5 +1,14 @@
 import { AccountStatus } from "../enums/account-status.enum";
+import { ClubMembershipRole } from "../enums/club-membership-role.enum";
 import { UserRole } from "../enums/user-role.enum";
+
+export interface ActiveClubMembershipSummary {
+  membershipId: string;
+  clubId: string;
+  clubName: string;
+  role: ClubMembershipRole;
+  joinedAt: Date;
+}
 
 export interface UserProfileEntity {
   id: string;
@@ -31,4 +40,6 @@ export interface UserEntity {
   createdAt: Date;
   updatedAt: Date;
   profile?: UserProfileEntity | null;
+  hasPlayerProfile?: boolean;
+  activeClubMembership?: ActiveClubMembershipSummary | null;
 }

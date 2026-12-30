@@ -469,3 +469,266 @@ export class PlayerProfileValidationException extends DomainException {
     );
   }
 }
+
+export class AlreadyClubManagerException extends DomainException {
+  constructor() {
+    super(
+      "ALREADY_CLUB_MANAGER",
+      "You already hold an active club manager membership.",
+      409,
+    );
+  }
+}
+
+export class ManagerApplicationPendingException extends DomainException {
+  constructor() {
+    super(
+      "MANAGER_APPLICATION_PENDING",
+      "You already have a pending club manager application.",
+      409,
+    );
+  }
+}
+
+export class ManagerApplicationCooldownException extends DomainException {
+  constructor(eligibleAt: Date) {
+    super(
+      "MANAGER_APPLICATION_COOLDOWN",
+      "You must wait 30 days after a rejected application before submitting a new application.",
+      409,
+      { eligibleAt: eligibleAt.toISOString() },
+    );
+  }
+}
+
+export class InvalidApplicationStateException extends DomainException {
+  constructor(
+    message = "Manager application has already been reviewed and is not pending.",
+  ) {
+    super("INVALID_APPLICATION_STATE", message, 409);
+  }
+}
+
+export class ManagerApprovalRequiredException extends DomainException {
+  constructor(
+    message = "An approved, unlinked manager application is required to create a club.",
+  ) {
+    super("MANAGER_APPROVAL_REQUIRED", message, 403);
+  }
+}
+
+export class UnauthorizedClubActionException extends DomainException {
+  constructor(
+    message = "Only the active manager of this club is authorized to perform this action.",
+  ) {
+    super("UNAUTHORIZED_CLUB_ACTION", message, 403);
+  }
+}
+
+export class UserAlreadyInClubException extends DomainException {
+  constructor() {
+    super(
+      "USER_ALREADY_IN_CLUB",
+      "You already hold an active club membership.",
+      409,
+    );
+  }
+}
+
+export class ClubNameExistsInDistrictException extends DomainException {
+  constructor() {
+    super(
+      "CLUB_NAME_EXISTS_IN_DISTRICT",
+      "A club with this name already exists in the selected district.",
+      409,
+    );
+  }
+}
+
+export class InvalidClubStateException extends DomainException {
+  constructor(
+    message = "Club is not active and cannot perform this operation.",
+  ) {
+    super("INVALID_CLUB_STATE", message, 409);
+  }
+}
+
+export class ClubHasActivePlayersException extends DomainException {
+  constructor() {
+    super(
+      "CLUB_HAS_ACTIVE_PLAYERS",
+      "Club cannot be deactivated while active player memberships still exist.",
+      422,
+    );
+  }
+}
+
+export class SelfInvitationValidationException extends DomainException {
+  constructor() {
+    super("VALIDATION_ERROR", "Request validation failed.", 400, [
+      {
+        field: "invitedUserId",
+        message: "You cannot invite yourself to the club.",
+      },
+    ]);
+  }
+}
+
+export class UserBlockRestrictedException extends DomainException {
+  constructor(
+    message = "Action is restricted due to a user block relationship.",
+  ) {
+    super("USER_BLOCK_RESTRICTED", message, 403);
+  }
+}
+
+export class DuplicatePendingInvitationException extends DomainException {
+  constructor() {
+    super(
+      "DUPLICATE_PENDING_INVITATION",
+      "A pending invitation already exists for this user and club.",
+      409,
+    );
+  }
+}
+
+export class InvitationNotPendingException extends DomainException {
+  constructor() {
+    super(
+      "INVITATION_NOT_PENDING",
+      "This club invitation is no longer pending.",
+      409,
+    );
+  }
+}
+
+export class InvitationExpiredException extends DomainException {
+  constructor() {
+    super("INVITATION_EXPIRED", "This club invitation has expired.", 409);
+  }
+}
+
+export class DuplicatePendingJoinRequestException extends DomainException {
+  constructor() {
+    super(
+      "DUPLICATE_PENDING_JOIN_REQUEST",
+      "A pending join request already exists for this user and club.",
+      409,
+    );
+  }
+}
+
+export class RemovedPlayerMustBeInvitedException extends DomainException {
+  constructor() {
+    super(
+      "REMOVED_PLAYER_MUST_BE_INVITED",
+      "Previously removed players must receive a manager invitation to rejoin this club.",
+      403,
+    );
+  }
+}
+
+export class JoinRequestCooldownException extends DomainException {
+  constructor(eligibleToRequestAt: Date) {
+    super(
+      "JOIN_REQUEST_COOLDOWN",
+      "You must wait 7 days after a rejected join request before applying to this club again.",
+      409,
+      { eligibleToRequestAt: eligibleToRequestAt.toISOString() },
+    );
+  }
+}
+
+export class InvalidRequestStateException extends DomainException {
+  constructor() {
+    super(
+      "INVALID_REQUEST_STATE",
+      "This club join request is no longer pending.",
+      409,
+    );
+  }
+}
+
+export class ManagerCannotLeaveClubException extends DomainException {
+  constructor() {
+    super(
+      "MANAGER_CANNOT_LEAVE_CLUB",
+      "The active club manager cannot leave the club directly. Transfer manager responsibility or deactivate the club first.",
+      422,
+    );
+  }
+}
+
+export class ActiveMembershipNotFoundException extends DomainException {
+  constructor() {
+    super(
+      "ACTIVE_MEMBERSHIP_NOT_FOUND",
+      "You do not hold an active membership in this club.",
+      404,
+    );
+  }
+}
+
+export class CannotRemoveSelfAsManagerException extends DomainException {
+  constructor() {
+    super(
+      "CANNOT_REMOVE_SELF_AS_MANAGER",
+      "Managers cannot remove themselves using the member removal endpoint.",
+      422,
+    );
+  }
+}
+
+export class ActivePlayerMembershipNotFoundException extends DomainException {
+  constructor() {
+    super(
+      "ACTIVE_PLAYER_MEMBERSHIP_NOT_FOUND",
+      "Target user does not hold an active player membership in this club.",
+      404,
+    );
+  }
+}
+
+export class PendingTransferExistsException extends DomainException {
+  constructor() {
+    super(
+      "PENDING_TRANSFER_EXISTS",
+      "A pending manager transfer already exists for this club.",
+      409,
+    );
+  }
+}
+
+export class InvalidTransferTargetException extends DomainException {
+  constructor(
+    message = "Proposed manager must be an active player member of the same club.",
+  ) {
+    super("INVALID_TRANSFER_TARGET", message, 422);
+  }
+}
+
+export class TransferExpiredException extends DomainException {
+  constructor() {
+    super("TRANSFER_EXPIRED", "This manager transfer request has expired.", 409);
+  }
+}
+
+export class InvalidTransferStateException extends DomainException {
+  constructor() {
+    super(
+      "INVALID_TRANSFER_STATE",
+      "This manager transfer request is no longer pending.",
+      409,
+    );
+  }
+}
+
+export class SoleClubManagerAccountLifecycleException extends DomainException {
+  constructor() {
+    super(
+      "SOLE_CLUB_MANAGER_CANNOT_DEACTIVATE",
+      "You cannot deactivate or erase your account while you are the sole active manager of an active club. Transfer manager responsibility or deactivate the club first.",
+      422,
+    );
+  }
+}

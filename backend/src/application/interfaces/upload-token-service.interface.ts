@@ -9,6 +9,7 @@ export interface SignUploadTokenInput {
   contentType: string;
   maxFileSizeBytes: number;
   expiresInSeconds: number;
+  clubId?: string;
 }
 
 export interface VerifiedUploadTokenClaims {
@@ -19,6 +20,7 @@ export interface VerifiedUploadTokenClaims {
   contentType: string;
   maxFileSizeBytes: number;
   expiresAtEpochSeconds: number;
+  clubId?: string;
 }
 
 export interface IUploadTokenService {

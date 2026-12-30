@@ -11,6 +11,7 @@ import { S3FileStorageService } from "./s3-file-storage.service";
 describe("S3FileStorageService", () => {
   let mockClient: { send: jest.Mock; destroy: jest.Mock };
   let presignPostFn: jest.Mock;
+  let presignGetFn: jest.Mock;
   let logger: jest.Mocked<IAppLogger>;
   let configValues: Record<string, string | undefined>;
   let service: S3FileStorageService;
@@ -39,6 +40,12 @@ describe("S3FileStorageService", () => {
       },
     });
 
+    presignGetFn = jest
+      .fn()
+      .mockResolvedValue(
+        "https://trytrial-dev-private.s3.us-east-1.amazonaws.com/private/manager-proofs/u1/doc.pdf?X-Amz-Expires=300",
+      );
+
     logger = {
       info: jest.fn(),
       warn: jest.fn(),
@@ -54,6 +61,7 @@ describe("S3FileStorageService", () => {
       logger,
       presignPostFn,
       mockClient as unknown as S3Client,
+      presignGetFn,
     );
   });
 
@@ -297,6 +305,57 @@ describe("S3FileStorageService", () => {
     configValues.STORAGE_SECRET_ACCESS_KEY = undefined;
     await expect(
       service.headObject("public", "public/users/u1/avatar.webp"),
+    ).rejects.toBeInstanceOf(StorageServiceUnavailableException);
+  });
+
+  it("creates short-lived presigned GET URLs for private objects and rejects invalid keys or >300s expirations", async () => {
+    const result = await service.createPresignedGetUrl({
+      bucketKind: "private",
+      objectKey: "private/manager-proofs/u1/doc.pdf",
+      expiresInSeconds: 300,
+      responseContentDisposition: "inline",
+    });
+
+    expect(presignGetFn).toHaveBeenCalledWith(
+      mockClient,
+      expect.objectContaining({
+        input: {
+          Bucket: "trytrial-dev-private",
+          Key: "private/manager-proofs/u1/doc.pdf",
+          ResponseContentDisposition: "inline",
+        },
+      }),
+      { expiresIn: 300 },
+    );
+    expect(result).toEqual({
+      downloadUrl:
+        "https://trytrial-dev-private.s3.us-east-1.amazonaws.com/private/manager-proofs/u1/doc.pdf?X-Amz-Expires=300",
+      expiresInSeconds: 300,
+    });
+
+    await expect(
+      service.createPresignedGetUrl({
+        bucketKind: "private",
+        objectKey: "private/manager-proofs/u1/doc.pdf",
+        expiresInSeconds: 301,
+      }),
+    ).rejects.toBeInstanceOf(FileValidationFailedException);
+
+    await expect(
+      service.createPresignedGetUrl({
+        bucketKind: "private",
+        objectKey: "private/manager-proofs/../secret.pdf",
+        expiresInSeconds: 120,
+      }),
+    ).rejects.toBeInstanceOf(FileValidationFailedException);
+
+    presignGetFn.mockRejectedValueOnce(new Error("AWS signing failed"));
+    await expect(
+      service.createPresignedGetUrl({
+        bucketKind: "private",
+        objectKey: "private/manager-proofs/u1/doc.pdf",
+        expiresInSeconds: 120,
+      }),
     ).rejects.toBeInstanceOf(StorageServiceUnavailableException);
   });
 

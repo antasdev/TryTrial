@@ -1,12 +1,17 @@
 import type {
   IFileStorageService,
+  PresignedGetUrlInput,
+  PresignedGetUrlResult,
   PresignedPostUploadResult,
   PresignedUploadPolicyInput,
   PutObjectInput,
   StorageBucketKind,
   StoredObjectMetadata,
 } from "../../src/application/interfaces/file-storage-service.interface";
-import { resolvePublicMediaUrl } from "../../src/application/uploads/upload-policy";
+import {
+  PRESIGNED_GET_MAX_EXPIRES_IN_SECONDS,
+  resolvePublicMediaUrl,
+} from "../../src/application/uploads/upload-policy";
 
 export interface StoredFakeObject {
   bucketKind: StorageBucketKind;
@@ -94,6 +99,32 @@ export class FakeFileStorageService implements jest.Mocked<IFileStorageService> 
           "X-Amz-Date": "20261222T000000Z",
           "X-Amz-Signature": "fake-signature",
         },
+        expiresInSeconds: input.expiresInSeconds,
+      });
+    },
+  );
+
+  createPresignedGetUrl: jest.MockedFunction<
+    IFileStorageService["createPresignedGetUrl"]
+  > = jest.fn(
+    (input: PresignedGetUrlInput): Promise<PresignedGetUrlResult> => {
+      if (
+        !Number.isInteger(input.expiresInSeconds) ||
+        input.expiresInSeconds < 1 ||
+        input.expiresInSeconds > PRESIGNED_GET_MAX_EXPIRES_IN_SECONDS
+      ) {
+        return Promise.reject(
+          new Error(
+            `expiresInSeconds must be between 1 and ${PRESIGNED_GET_MAX_EXPIRES_IN_SECONDS}.`,
+          ),
+        );
+      }
+
+      const base =
+        input.bucketKind === "private" ? this.privateBaseUrl : this.publicBaseUrl;
+      const cleanKey = input.objectKey.replace(/^\/+/, "");
+      return Promise.resolve({
+        downloadUrl: `${base}/${cleanKey}?X-Amz-Expires=${input.expiresInSeconds}&X-Amz-Signature=fake-get-signature`,
         expiresInSeconds: input.expiresInSeconds,
       });
     },

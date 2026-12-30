@@ -207,6 +207,7 @@ describe('playerService', () => {
       location: 'Kochi',
       experienceYears: 5,
       district: 'Ernakulam',
+      currentClub: null,
       positions: samplePositions,
       skills: sampleSkills,
     };

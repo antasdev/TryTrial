@@ -3,20 +3,26 @@ import {
   UploadAuthorizationException,
   UserProfileNotFoundException,
 } from "../../domain/exceptions/domain.exception";
+import type { IUploadAuthorizationRepository } from "../../domain/repositories/upload-authorization.repository.interface";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
 import type { IFileStorageService } from "../interfaces/file-storage-service.interface";
 import type { IUploadTokenService } from "../interfaces/upload-token-service.interface";
-import { PROFILE_IMAGE_MAX_BYTES } from "../uploads/upload-policy";
+import {
+  MANAGER_PROOF_MAX_BYTES,
+  PROFILE_IMAGE_MAX_BYTES,
+} from "../uploads/upload-policy";
 import { CreatePresignedUploadUseCase } from "./create-presigned-upload.use-case";
 
 describe("CreatePresignedUploadUseCase", () => {
   const userId = "550e8400-e29b-41d4-a716-446655440000";
+  const clubId = "770e8400-e29b-41d4-a716-446655440002";
   const objectId = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
 
   let userRepository: jest.Mocked<
     Pick<IUserRepository, "findOwnProfileByUserId">
   >;
+  let uploadAuthorizationRepository: jest.Mocked<IUploadAuthorizationRepository>;
   let fileStorageService: jest.Mocked<IFileStorageService>;
   let uploadTokenService: jest.Mocked<IUploadTokenService>;
   let logger: jest.Mocked<IAppLogger>;
@@ -41,6 +47,11 @@ describe("CreatePresignedUploadUseCase", () => {
       }),
     };
 
+    uploadAuthorizationRepository = {
+      isUserEligibleForManagerApplication: jest.fn().mockResolvedValue(true),
+      canUserUploadClubMedia: jest.fn().mockResolvedValue(true),
+    };
+
     fileStorageService = {
       createPresignedPostUpload: jest.fn().mockResolvedValue({
         uploadMethod: "POST",
@@ -55,6 +66,7 @@ describe("CreatePresignedUploadUseCase", () => {
         },
         expiresInSeconds: 300,
       }),
+      createPresignedGetUrl: jest.fn(),
       headObject: jest.fn(),
       readObjectBytes: jest.fn(),
       putObject: jest.fn(),
@@ -76,6 +88,7 @@ describe("CreatePresignedUploadUseCase", () => {
 
     useCase = new CreatePresignedUploadUseCase(
       userRepository,
+      uploadAuthorizationRepository,
       fileStorageService,
       uploadTokenService,
       logger,
@@ -186,5 +199,126 @@ describe("CreatePresignedUploadUseCase", () => {
         fileSize: 1024,
       }),
     ).rejects.toBeInstanceOf(UserProfileNotFoundException);
+  });
+
+  it("supports MANAGER_PROOF_DOCUMENT uploads up to 10 MB into private staging and checks applicant eligibility", async () => {
+    const result = await useCase.execute({
+      userId,
+      purpose: "MANAGER_PROOF_DOCUMENT",
+      contentType: "application/pdf",
+      fileSize: MANAGER_PROOF_MAX_BYTES,
+    });
+
+    const expectedKey = `staging/manager-proofs/${userId}/${objectId}.pdf`;
+    expect(result.objectKey).toBe(expectedKey);
+    expect(fileStorageService.createPresignedPostUpload).toHaveBeenCalledWith({
+      bucketKind: "private",
+      objectKey: expectedKey,
+      contentType: "application/pdf",
+      maxFileSizeBytes: MANAGER_PROOF_MAX_BYTES,
+      expiresInSeconds: 300,
+      metadata: {
+        "owner-id": userId,
+        purpose: "MANAGER_PROOF_DOCUMENT",
+      },
+    });
+
+    await expect(
+      useCase.execute({
+        userId,
+        purpose: "MANAGER_PROOF_DOCUMENT",
+        contentType: "image/webp",
+        fileSize: 1024,
+      }),
+    ).rejects.toBeInstanceOf(FileValidationFailedException);
+
+    await expect(
+      useCase.execute({
+        userId,
+        purpose: "MANAGER_PROOF_DOCUMENT",
+        contentType: "application/pdf",
+        fileSize: MANAGER_PROOF_MAX_BYTES + 1,
+      }),
+    ).rejects.toBeInstanceOf(FileValidationFailedException);
+
+    uploadAuthorizationRepository.isUserEligibleForManagerApplication.mockResolvedValueOnce(
+      false,
+    );
+    await expect(
+      useCase.execute({
+        userId,
+        purpose: "MANAGER_PROOF_DOCUMENT",
+        contentType: "application/pdf",
+        fileSize: 1024,
+      }),
+    ).rejects.toBeInstanceOf(UploadAuthorizationException);
+  });
+
+  it("supports CLUB_LOGO and CLUB_COVER_IMAGE uploads only for authorized users and binds clubId", async () => {
+    await useCase.execute({
+      userId,
+      purpose: "CLUB_LOGO",
+      contentType: "image/png",
+      fileSize: 2048,
+      clubId,
+    });
+
+    expect(
+      uploadAuthorizationRepository.canUserUploadClubMedia,
+    ).toHaveBeenCalledWith(userId, clubId);
+    expect(fileStorageService.createPresignedPostUpload).toHaveBeenCalledWith({
+      bucketKind: "private",
+      objectKey: `staging/users/${userId}/club-logos/${objectId}.png`,
+      contentType: "image/png",
+      maxFileSizeBytes: PROFILE_IMAGE_MAX_BYTES,
+      expiresInSeconds: 300,
+      metadata: {
+        "owner-id": userId,
+        purpose: "CLUB_LOGO",
+        "club-id": clubId,
+      },
+    });
+    expect(uploadTokenService.sign).toHaveBeenCalledWith({
+      userId,
+      purpose: "CLUB_LOGO",
+      objectKey: `staging/users/${userId}/club-logos/${objectId}.png`,
+      contentType: "image/png",
+      maxFileSizeBytes: PROFILE_IMAGE_MAX_BYTES,
+      expiresInSeconds: 300,
+      clubId,
+    });
+
+    uploadAuthorizationRepository.canUserUploadClubMedia.mockResolvedValueOnce(
+      false,
+    );
+    await expect(
+      useCase.execute({
+        userId,
+        purpose: "CLUB_COVER_IMAGE",
+        contentType: "image/jpeg",
+        fileSize: 2048,
+        clubId,
+      }),
+    ).rejects.toBeInstanceOf(UploadAuthorizationException);
+
+    await expect(
+      useCase.execute({
+        userId,
+        purpose: "CLUB_COVER_IMAGE",
+        contentType: "application/pdf",
+        fileSize: 2048,
+        clubId,
+      }),
+    ).rejects.toBeInstanceOf(FileValidationFailedException);
+
+    await expect(
+      useCase.execute({
+        userId,
+        purpose: "CLUB_LOGO",
+        contentType: "image/webp",
+        fileSize: PROFILE_IMAGE_MAX_BYTES + 1,
+        clubId,
+      }),
+    ).rejects.toBeInstanceOf(FileValidationFailedException);
   });
 });

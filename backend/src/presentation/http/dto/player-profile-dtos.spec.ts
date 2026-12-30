@@ -115,6 +115,7 @@ describe("PlayerProfile DTO schemas", () => {
         minExperience: "2",
         maxExperience: "6",
         district: KeralaDistrict.Ernakulam,
+        clubId: `  ${uuid1}  `,
         page: "2",
         limit: "10",
       }),
@@ -125,6 +126,7 @@ describe("PlayerProfile DTO schemas", () => {
       minExperience: 2,
       maxExperience: 6,
       district: KeralaDistrict.Ernakulam,
+      clubId: uuid1Lower,
       page: 2,
       limit: 10,
     });
@@ -142,7 +144,8 @@ describe("PlayerProfile DTO schemas", () => {
       { district: "Mumbai" },
       { page: "0" },
       { limit: "51" },
-      { clubId: uuid1Lower },
+      { clubId: "not-a-uuid" },
+      { unknownField: uuid1Lower },
     ]) {
       expect(() => DiscoverPlayersQuerySchema.parse(invalid)).toThrow();
     }

@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
+import type { ActiveClubMembershipSummary } from "../../src/domain/entities/user.entity";
 import { AccountStatus } from "../../src/domain/enums/account-status.enum";
 import { AuthProvider } from "../../src/domain/enums/auth-provider.enum";
+import { ClubMembershipRole } from "../../src/domain/enums/club-membership-role.enum";
+import { ClubMembershipStatus } from "../../src/domain/enums/club-membership-status.enum";
+import { ClubStatus } from "../../src/domain/enums/club-status.enum";
 import { UserRole } from "../../src/domain/enums/user-role.enum";
 import {
   AccessTokenUnauthorizedException,
@@ -8,6 +12,7 @@ import {
   ErasureCancellationExpiredException,
   GoogleIdentityAlreadyLinkedException,
   ResourceNotFoundException,
+  SoleClubManagerAccountLifecycleException,
   UsernameTakenException,
   VerificationTokenInvalidException,
 } from "../../src/domain/exceptions/domain.exception";
@@ -57,6 +62,8 @@ import {
   buildStoredUser,
   type InMemoryStoredUser,
 } from "../factories/user.factory";
+import type { InMemoryClubRepository } from "./in-memory-club.repository";
+import type { InMemoryPlayerProfileRepository } from "./in-memory-player-profile.repository";
 
 export class InMemoryUserRepository
   implements
@@ -66,6 +73,44 @@ export class InMemoryUserRepository
     jest.Mocked<IAdminUserRepository>
 {
   readonly usersById = new Map<string, InMemoryStoredUser>();
+  private playerProfileRepo?: InMemoryPlayerProfileRepository;
+  private clubRepo?: InMemoryClubRepository;
+
+  attachIntegrationRepos(
+    playerProfileRepo?: InMemoryPlayerProfileRepository,
+    clubRepo?: InMemoryClubRepository,
+  ): void {
+    this.playerProfileRepo = playerProfileRepo;
+    this.clubRepo = clubRepo;
+  }
+
+  private getActiveClubMembership(
+    userId: string,
+  ): ActiveClubMembershipSummary | null {
+    if (!this.clubRepo) {
+      return null;
+    }
+    for (const m of this.clubRepo.memberships.values()) {
+      if (m.userId === userId && m.status === ClubMembershipStatus.ACTIVE) {
+        const club = this.clubRepo.clubs.get(m.clubId);
+        if (club && club.status === ClubStatus.ACTIVE) {
+          return {
+            membershipId: m.id,
+            clubId: m.clubId,
+            clubName: club.name,
+            role: m.role,
+            joinedAt: m.joinedAt,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  private isSoleActiveClubManager(userId: string): boolean {
+    const active = this.getActiveClubMembership(userId);
+    return active?.role === ClubMembershipRole.MANAGER;
+  }
 
   seed(user: InMemoryStoredUser): InMemoryStoredUser {
     this.usersById.set(user.id, user);
@@ -74,6 +119,16 @@ export class InMemoryUserRepository
 
   getById(id: string): InMemoryStoredUser | undefined {
     return this.usersById.get(id);
+  }
+
+  getUserIdByUserName(userName: string): string | null {
+    const normalized = userName.trim().toLowerCase();
+    for (const user of this.usersById.values()) {
+      if (user.profile?.userName === normalized) {
+        return user.id;
+      }
+    }
+    return null;
   }
 
   getByEmail(email: string): InMemoryStoredUser | undefined {
@@ -121,7 +176,17 @@ export class InMemoryUserRepository
   }
 
   findById: jest.MockedFunction<IUserRepository["findById"]> = jest.fn(
-    (id: string) => Promise.resolve(this.usersById.get(id) ?? null),
+    (id: string) => {
+      const found = this.usersById.get(id);
+      if (!found) {
+        return Promise.resolve(null);
+      }
+      return Promise.resolve({
+        ...found,
+        hasPlayerProfile: Boolean(this.playerProfileRepo?.getByUserId(id)),
+        activeClubMembership: this.getActiveClubMembership(id),
+      });
+    },
   );
 
   deactivateOwnAccount: jest.MockedFunction<
@@ -144,6 +209,10 @@ export class InMemoryUserRepository
       return Promise.reject(
         error instanceof Error ? error : new Error("Account deactivation rejected."),
       );
+    }
+
+    if (this.isSoleActiveClubManager(userId)) {
+      return Promise.reject(new SoleClubManagerAccountLifecycleException());
     }
 
     user.status = AccountStatus.INACTIVE;
@@ -181,6 +250,10 @@ export class InMemoryUserRepository
             ? error
             : new Error("Account erasure request rejected."),
         );
+      }
+
+      if (this.isSoleActiveClubManager(input.userId)) {
+        return Promise.reject(new SoleClubManagerAccountLifecycleException());
       }
 
       user.status = AccountStatus.INACTIVE;
@@ -446,6 +519,8 @@ export class InMemoryUserRepository
       erasureCompletedAt: user.erasureCompletedAt,
       userName: user.profile.userName,
       displayName: user.profile.displayName,
+      hasPlayerProfile: Boolean(this.playerProfileRepo?.getByUserId(user.id)),
+      activeClubMembership: this.getActiveClubMembership(user.id),
     });
   });
 

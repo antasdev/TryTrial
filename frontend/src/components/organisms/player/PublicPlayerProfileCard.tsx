@@ -1,4 +1,5 @@
-import { Clock, MapPin, Shield, Sparkles, User } from 'lucide-react';
+import { Building2, Clock, MapPin, Shield, Sparkles, User } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { PublicPlayerProfile } from '../../../types/player.types';
 import { Avatar } from '../../atoms/Avatar';
 import { Badge } from '../../atoms/Badge';
@@ -73,6 +74,20 @@ export function PublicPlayerProfileCard({
                   />
                   <span>{profile.location}</span>
                 </span>
+              ) : null}
+              {profile.currentClub ? (
+                <Link
+                  to={`/clubs/${profile.currentClub.clubId}`}
+                  className="inline-flex items-center gap-1.5 font-semibold text-text-primary transition-colors hover:text-accent-bright"
+                >
+                  <Building2
+                    className="h-3.5 w-3.5 text-accent-bright"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {profile.currentClub.clubName} ({profile.currentClub.role})
+                  </span>
+                </Link>
               ) : null}
             </div>
           </div>

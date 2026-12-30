@@ -1,0 +1,7 @@
+export enum ClubInvitationStatus {
+  PENDING = "PENDING",
+  ACCEPTED = "ACCEPTED",
+  DECLINED = "DECLINED",
+  CANCELLED = "CANCELLED",
+  EXPIRED = "EXPIRED",
+}

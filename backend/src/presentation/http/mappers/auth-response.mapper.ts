@@ -1,4 +1,7 @@
-import type { LoginExecutionResult } from "../../../application/dto/login.dto";
+import type {
+  ActiveClubMembershipPublicView,
+  LoginExecutionResult,
+} from "../../../application/dto/login.dto";
 import type { RefreshTokenExecutionResult } from "../../../application/dto/refresh-token.dto";
 import { AccountStatus } from "../../../domain/enums/account-status.enum";
 import { UserRole } from "../../../domain/enums/user-role.enum";
@@ -11,7 +14,7 @@ export interface LoginUserResponseDto {
   userName: string;
   displayName: string;
   hasPlayerProfile: boolean;
-  activeClubMembership: null;
+  activeClubMembership: ActiveClubMembershipPublicView | null;
 }
 
 export interface LoginResponseDto {

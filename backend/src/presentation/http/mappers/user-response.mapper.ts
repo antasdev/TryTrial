@@ -5,6 +5,7 @@ import type {
 } from "../../../domain/entities/user.entity";
 import type { PublicUserProfileRecord } from "../../../domain/repositories/user.repository.interface";
 import { AccountStatus } from "../../../domain/enums/account-status.enum";
+import { ClubMembershipRole } from "../../../domain/enums/club-membership-role.enum";
 import { UserRole } from "../../../domain/enums/user-role.enum";
 import type { OwnUserProfileResponseDto } from "../dto/own-user-profile-response.dto";
 
@@ -46,6 +47,14 @@ export interface CurrentUserProfileResponseDto {
   showOnlineStatus: boolean;
 }
 
+export interface ActiveClubMembershipResponseDto {
+  membershipId: string;
+  clubId: string;
+  clubName: string;
+  role: ClubMembershipRole;
+  joinedAt: string;
+}
+
 export interface CurrentUserResponseDto {
   id: string;
   email: string;
@@ -54,7 +63,7 @@ export interface CurrentUserResponseDto {
   emailVerifiedAt: string | null;
   profile: CurrentUserProfileResponseDto | null;
   hasPlayerProfile: boolean;
-  activeClubMembership: null;
+  activeClubMembership: ActiveClubMembershipResponseDto | null;
 }
 
 
@@ -99,8 +108,16 @@ export class UserResponseMapper {
             showOnlineStatus: entity.profile.showOnlineStatus,
           }
         : null,
-      hasPlayerProfile: false,
-      activeClubMembership: null,
+      hasPlayerProfile: Boolean(entity.hasPlayerProfile),
+      activeClubMembership: entity.activeClubMembership
+        ? {
+            membershipId: entity.activeClubMembership.membershipId,
+            clubId: entity.activeClubMembership.clubId,
+            clubName: entity.activeClubMembership.clubName,
+            role: entity.activeClubMembership.role,
+            joinedAt: entity.activeClubMembership.joinedAt.toISOString(),
+          }
+        : null,
     };
   }
 

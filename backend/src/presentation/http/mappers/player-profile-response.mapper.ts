@@ -1,5 +1,6 @@
 import { resolvePublicMediaUrl } from "../../../application/uploads/upload-policy";
 import type {
+  PlayerCurrentClubSummary,
   PlayerDiscoverySummaryEntity,
   PlayerPositionEntity,
   PlayerProfileEntity,
@@ -9,6 +10,7 @@ import type {
   SkillCatalogItem,
 } from "../../../domain/entities/player-profile.entity";
 import type {
+  PlayerCurrentClubResponseDto,
   PlayerDiscoveryItemResponseDto,
   PlayerPositionResponseDto,
   PlayerProfileResponseDto,
@@ -39,6 +41,21 @@ export class PlayerProfileResponseMapper {
     };
   }
 
+  static toCurrentClubResponse(
+    currentClub?: PlayerCurrentClubSummary | null,
+  ): PlayerCurrentClubResponseDto | null {
+    if (!currentClub) {
+      return null;
+    }
+
+    return {
+      clubId: currentClub.clubId,
+      clubName: currentClub.clubName,
+      role: currentClub.role,
+      joinedAt: currentClub.joinedAt.toISOString(),
+    };
+  }
+
   static toProfileResponse(
     entity: PlayerProfileEntity,
   ): PlayerProfileResponseDto {
@@ -53,7 +70,9 @@ export class PlayerProfileResponseMapper {
       skills: entity.skills.map((skill) =>
         PlayerProfileResponseMapper.toSkillResponse(skill),
       ),
-      currentClub: null,
+      currentClub: PlayerProfileResponseMapper.toCurrentClubResponse(
+        entity.currentClub,
+      ),
       createdAt: entity.createdAt.toISOString(),
       updatedAt: entity.updatedAt.toISOString(),
     };
@@ -100,6 +119,9 @@ export class PlayerProfileResponseMapper {
       skills: entity.skills.map((skill) =>
         PlayerProfileResponseMapper.toSkillResponse(skill),
       ),
+      currentClub: PlayerProfileResponseMapper.toCurrentClubResponse(
+        entity.currentClub,
+      ),
       isDiscoverable: entity.isDiscoverable,
       createdAt: entity.createdAt.toISOString(),
       updatedAt: entity.updatedAt.toISOString(),
@@ -126,6 +148,9 @@ export class PlayerProfileResponseMapper {
       ),
       skills: entity.skills.map((skill) =>
         PlayerProfileResponseMapper.toSkillResponse(skill),
+      ),
+      currentClub: PlayerProfileResponseMapper.toCurrentClubResponse(
+        entity.currentClub,
       ),
     };
   }

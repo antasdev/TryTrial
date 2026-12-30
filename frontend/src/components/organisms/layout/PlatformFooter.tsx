@@ -75,6 +75,22 @@ export function PlatformFooter() {
                   Discover Players
                 </Link>
               </li>
+              <li>
+                <Link
+                  to="/clubs"
+                  className="text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-bright/60"
+                >
+                  Discover Clubs
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/clubs/my"
+                  className="text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-bright/60"
+                >
+                  My Club
+                </Link>
+              </li>
             </ul>
           </div>
 

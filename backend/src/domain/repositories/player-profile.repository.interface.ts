@@ -65,6 +65,7 @@ export interface DiscoverPlayersFilter {
   minExperience?: number;
   maxExperience?: number;
   district?: KeralaDistrict;
+  clubId?: string;
   page: number;
   limit: number;
 }

@@ -283,7 +283,7 @@ describe("PrismaPlayerProfileRepository", () => {
       expect.objectContaining({
         where: {
           userId,
-          isDiscoverable: true,
+          AND: [{ OR: [{ isDiscoverable: true }] }],
           user: {
             status: PrismaAccountStatus.ACTIVE,
             erasureCompletedAt: null,

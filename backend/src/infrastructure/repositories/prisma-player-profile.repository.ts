@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
 import {
   AccountStatus as PrismaAccountStatus,
+  ClubMembershipStatus as PrismaClubMembershipStatus,
+  ClubStatus as PrismaClubStatus,
   Prisma,
   PlayerProfile as PrismaPlayerProfileModel,
 } from "../../../generated/prisma/client";
@@ -75,6 +77,24 @@ const PLAYER_SKILL_SELECT = {
   },
 } as const;
 
+const PLAYER_CURRENT_CLUB_SELECT = {
+  where: {
+    status: PrismaClubMembershipStatus.ACTIVE,
+    club: { status: PrismaClubStatus.ACTIVE },
+  },
+  take: 1,
+  select: {
+    clubId: true,
+    role: true,
+    joinedAt: true,
+    club: {
+      select: {
+        name: true,
+      },
+    },
+  },
+} as const;
+
 const PLAYER_PROFILE_SELECT = {
   id: true,
   userId: true,
@@ -90,6 +110,11 @@ const PLAYER_PROFILE_SELECT = {
   skills: {
     select: PLAYER_SKILL_SELECT,
     orderBy: [{ skill: { name: "asc" } }],
+  },
+  user: {
+    select: {
+      clubMemberships: PLAYER_CURRENT_CLUB_SELECT,
+    },
   },
 } satisfies Prisma.PlayerProfileSelect;
 
@@ -119,6 +144,7 @@ const PUBLIC_PLAYER_PROFILE_SELECT = {
           location: true,
         },
       },
+      clubMemberships: PLAYER_CURRENT_CLUB_SELECT,
     },
   },
 } satisfies Prisma.PlayerProfileSelect;
@@ -145,6 +171,7 @@ const PLAYER_DISCOVERY_SELECT = {
           location: true,
         },
       },
+      clubMemberships: PLAYER_CURRENT_CLUB_SELECT,
     },
   },
 } satisfies Prisma.PlayerProfileSelect;
@@ -276,10 +303,42 @@ export class PrismaPlayerProfileRepository
   async findPublicPlayerProfile(
     input: FindPublicPlayerProfileInput,
   ): Promise<PublicPlayerProfileEntity | null> {
+    const requesterActiveMembership =
+      typeof this.prisma.clubMembership?.findFirst === "function"
+        ? await this.prisma.clubMembership.findFirst({
+            where: {
+              userId: input.requesterUserId,
+              status: PrismaClubMembershipStatus.ACTIVE,
+              club: { status: PrismaClubStatus.ACTIVE },
+            },
+            select: { clubId: true },
+          })
+        : null;
+
+    const visibilityOrClauses: Prisma.PlayerProfileWhereInput[] = [
+      { isDiscoverable: true },
+      ...(input.targetUserId === input.requesterUserId ? [{}] : []),
+      ...(requesterActiveMembership
+        ? [
+            {
+              user: {
+                clubMemberships: {
+                  some: {
+                    clubId: requesterActiveMembership.clubId,
+                    status: PrismaClubMembershipStatus.ACTIVE,
+                    club: { status: PrismaClubStatus.ACTIVE },
+                  },
+                },
+              },
+            },
+          ]
+        : []),
+    ];
+
     const profile = await this.prisma.playerProfile.findFirst({
       where: {
         userId: input.targetUserId,
-        isDiscoverable: true,
+        AND: [{ OR: visibilityOrClauses }],
         user: {
           status: PrismaAccountStatus.ACTIVE,
           erasureCompletedAt: null,
@@ -349,6 +408,17 @@ export class PrismaPlayerProfileRepository
                 { userName: { contains: filter.q, mode: "insensitive" } },
                 { displayName: { contains: filter.q, mode: "insensitive" } },
               ],
+            },
+          }
+        : {}),
+      ...(filter.clubId !== undefined
+        ? {
+            clubMemberships: {
+              some: {
+                clubId: filter.clubId,
+                status: PrismaClubMembershipStatus.ACTIVE,
+                club: { status: PrismaClubStatus.ACTIVE },
+              },
             },
           }
         : {}),

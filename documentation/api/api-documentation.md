@@ -363,7 +363,7 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 - **Cookies Set on `200 OK`:**
   - `refreshToken`: `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth`, `Max-Age=604800`, `Secure` when `COOKIE_SECURE=true` or `NODE_ENV=production` (optional `COOKIE_DOMAIN`). Never returned in the JSON body.
   - `XSRF-TOKEN`: readable cookie (`httpOnly: false`), `SameSite=Lax`, `Path=/`, `Max-Age=604800`, matching `Secure`/`Domain` attributes for double-submit CSRF validation on refresh/logout endpoints.
-- **Field Notes:** Until Modules 2–3 (`PlayerProfile` and `ClubMembership`) are implemented, `hasPlayerProfile` returns `false` and `activeClubMembership` returns `null`.
+- **Field Notes:** `hasPlayerProfile` reflects whether the user has created a `PlayerProfile`, and `activeClubMembership` reflects the user's current `ACTIVE` `ClubMembership` (`{ membershipId, clubId, clubName, role, joinedAt } | null`) on an `ACTIVE` club.
 - **Failure Cases:**
   - `400 VALIDATION_ERROR`: Missing or malformed `email` or `password` field.
   - `401 INVALID_CREDENTIALS`: Email not found, account has no password set, or password mismatch (generic message; evaluated before account status checks to avoid enumeration).
@@ -446,7 +446,7 @@ Full security rationale and test cases are defined in `documentation/setup/authe
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
-- **Field Notes:** `profile.profileImageUrl` maps from `UserProfile.profile_image` (or `profile: null` if no profile exists); `lastSeenAt`, `phoneNo`, `dateOfBirth`, `passwordHash`, and internal moderation/erasure metadata are omitted. Until Modules 2–3 (`PlayerProfile` and `ClubMembership`) are implemented, `hasPlayerProfile` returns `false` and `activeClubMembership` returns `null`.
+- **Field Notes:** `profile.profileImageUrl` maps from `UserProfile.profile_image` (or `profile: null` if no profile exists); `lastSeenAt`, `phoneNo`, `dateOfBirth`, `passwordHash`, and internal moderation/erasure metadata are omitted. `hasPlayerProfile` reflects `PlayerProfile` existence, and `activeClubMembership` reflects the user's current `ACTIVE` `ClubMembership` on an `ACTIVE` club (`null` when unattached).
 - **Failure Cases:**
   - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked (`auth:revoked_user:<userId>`) access token, or user record missing.
   - `403 ACCOUNT_SUSPENDED` / `ACCOUNT_INACTIVE` / `ACCOUNT_NOT_VERIFIED`: Authoritative PostgreSQL status is not `ACTIVE` or email is unverified.
@@ -600,13 +600,14 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 - **Failure Cases:**
   - `401 UNAUTHORIZED`: Missing, invalid, expired, or Redis-revoked Bearer access token (or missing user record).
   - `403 ACCOUNT_NOT_VERIFIED` / `403 ACCOUNT_SUSPENDED` / `403 ACCOUNT_INACTIVE` / `403 ACCOUNT_ERASURE_PENDING`: Account is unverified, administratively `BLOCKED`, already `INACTIVE`, or concurrently entered a pending erasure grace period.
+  - `422 SOLE_CLUB_MANAGER_CANNOT_DEACTIVATE`: Caller is currently the sole active `MANAGER` of an `ACTIVE` club and must transfer manager responsibility or deactivate the club first.
   - `500 INTERNAL_SERVER_ERROR`: Unexpected PostgreSQL or Redis failure (including post-commit Redis session-revocation failure, where `User.status` in PostgreSQL is already committed as `INACTIVE`).
 
 #### `POST /api/v1/users/me/erasure-request` — Request Account Erasure (30-Day Grace Period)
 
 - **Purpose:** Initiate user-requested account erasure under the **30-day grace period** policy. Within a PostgreSQL transaction: sets `User.status = INACTIVE`, `erasure_requested_at = now`, `erasure_scheduled_at = now + 30 days`, and `erasure_cancelled_at = null`. Immediately deletes all Redis refresh sessions, sets `auth:revoked_user:<userId>` (preventing normal login and protected API access), and returns a short-lived scoped `erasureActionToken` (hashed in Redis) for status checks or cancellation.
 - **Authentication:** Required (`ACTIVE` user)
-- **Business Constraints:** Blocked (`422`) if user is the sole active `MANAGER` of an `ACTIVE` club until transfer or club deactivation completes.
+- **Business Constraints:** Blocked (`422 SOLE_CLUB_MANAGER_CANNOT_DEACTIVATE`) if user is the sole active `MANAGER` of an `ACTIVE` club until transfer or club deactivation completes.
 - **Success Response (`202 Accepted`):**
 ```json
 {
@@ -624,6 +625,7 @@ Full security rationale and test cases are defined in `documentation/setup/authe
 - **Failure Cases:**
   - `401 UNAUTHORIZED`: Missing, invalid, expired, or Redis-revoked Bearer access token (or missing user record).
   - `403 ACCOUNT_NOT_VERIFIED` / `403 ACCOUNT_SUSPENDED` / `403 ACCOUNT_INACTIVE` / `403 ACCOUNT_ERASURE_PENDING`: Account is unverified, administratively `BLOCKED`, already `INACTIVE`, or already in a pending erasure grace period.
+  - `422 SOLE_CLUB_MANAGER_CANNOT_DEACTIVATE`: Caller is currently the sole active `MANAGER` of an `ACTIVE` club and must transfer manager responsibility or deactivate the club first.
   - `500 INTERNAL_SERVER_ERROR`: Unexpected PostgreSQL or Redis failure (including post-commit Redis revocation or `erasureActionToken` persistence failure; no unstored `erasureActionToken` is returned, and if PostgreSQL already committed the erasure schedule, the user can obtain a fresh token via `POST /api/v1/auth/login`).
 
 #### `POST /api/v1/users/me/erasure-request/status` — Retrieve Account Erasure Status
@@ -819,7 +821,7 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 #### `POST /api/v1/players/profile` — Create Football Player Profile
 
-- **Purpose:** Create the optional `PlayerProfile` (at most one per user) after registration. Does **not** store `current_club_id` on `PlayerProfile` and does not alter `User.role`; `currentClub` is `null` until Club Management is implemented.
+- **Purpose:** Create the optional `PlayerProfile` (at most one per user) after registration. Does **not** store `current_club_id` on `PlayerProfile` and does not alter `User.role`; `currentClub` is derived dynamically from active `ClubMembership` (`{ clubId, clubName, role, joinedAt } | null`).
 - **Authentication:** Required (`ACTIVE` user via Bearer JWT)
 - **Request Body:** All fields optional (strict schema; `userId` comes strictly from the authenticated token):
 ```json
@@ -837,7 +839,7 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
   - `experienceYears`: nullable non-negative integer (`>= 0`; fractional numbers are rejected with `400 VALIDATION_ERROR`).
   - `district`: nullable `KeralaDistrict` enum (fixed 14 Kerala districts).
   - `isDiscoverable`: boolean (defaults to `true`); controls football-profile visibility only, separate from `UserProfile.showOnlineStatus`.
-- **Success Response (`201 Created`):** `{ id, experienceYears, district, isDiscoverable, positions, skills, currentClub: null, createdAt, updatedAt }` wrapped in standard success envelope.
+- **Success Response (`201 Created`):** `{ id, experienceYears, district, isDiscoverable, positions, skills, currentClub, createdAt, updatedAt }` wrapped in standard success envelope (`currentClub` is `{ clubId, clubName, role, joinedAt }` or `null`).
 - **Failure Cases:**
   - `400 VALIDATION_ERROR`: Non-integer/negative `experienceYears`, unapproved `district`, duplicate `positionId`/`skillId`, `> 1` `isPrimary = true`, or unexpected fields.
   - `401 UNAUTHORIZED` / `403`: Unauthenticated or non-`ACTIVE` caller.
@@ -846,19 +848,19 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 #### `GET /api/v1/players/profile/me` — Retrieve Own Player Profile
 
-- **Purpose:** Retrieve authenticated user's `PlayerProfile`, `PlayerPosition`s, `PlayerSkill`s, and `currentClub` (`null` until Club Management).
+- **Purpose:** Retrieve authenticated user's `PlayerProfile`, `PlayerPosition`s, `PlayerSkill`s, and `currentClub` (`{ clubId, clubName, role, joinedAt } | null` derived from active `ClubMembership`).
 - **Authentication:** Required (`ACTIVE` user via Bearer JWT)
 - **Success Response (`200 OK`):** Full own `PlayerProfile` payload (`404 PLAYER_PROFILE_NOT_FOUND` if not created yet).
 
 #### `GET /api/v1/players/:userId/profile` — Retrieve a Player's Public Profile
 
-- **Purpose:** View another user's public football-profile information (`userId`, `userName`, `displayName`, `profileImage`, `bio`, `location`, `experienceYears`, `district`, `positions`, `skills`, `isDiscoverable`, `createdAt`, `updatedAt`). Never exposes private `User` or `UserProfile` fields (`email`, `passwordHash`, `phoneNo`, `dateOfBirth`, `blockedAt`, `blockedBy`). `currentClub` is omitted until Club Management is implemented.
+- **Purpose:** View another user's public football-profile information (`userId`, `userName`, `displayName`, `profileImage`, `bio`, `location`, `experienceYears`, `district`, `positions`, `skills`, `currentClub`, `isDiscoverable`, `createdAt`, `updatedAt`). Never exposes private `User` or `UserProfile` fields (`email`, `passwordHash`, `phoneNo`, `dateOfBirth`, `blockedAt`, `blockedBy`). `currentClub` is derived dynamically from active `ClubMembership` (`null` when unattached).
 - **Authentication:** Required (`ACTIVE` user via Bearer JWT)
 - **Path Parameters:** `userId` (valid UUID; malformed UUID returns `400 VALIDATION_ERROR`)
 - **Authorization, Visibility & `UserBlock` Rules:**
-  - Target user must exist, have `User.status = ACTIVE` (`erasureCompletedAt = null`), and have `PlayerProfile.isDiscoverable = true`.
+  - Target user must exist, have `User.status = ACTIVE` (`erasureCompletedAt = null`), and either have `PlayerProfile.isDiscoverable = true`, be the requester themselves (`self`), or share an `ACTIVE` `ClubMembership` in the same `ACTIVE` club as the requester.
   - Bidirectional `UserBlock` exclusion: if either `UserBlock(requester -> target)` OR `UserBlock(target -> requester)` exists, the profile is hidden and returns uniform `404 PLAYER_PROFILE_NOT_FOUND` so block status, suspension state, and non-discoverable profiles are never leaked.
-  - `PlayerProfile.isDiscoverable = false` hides only the football profile (`GET /api/v1/players/:userId/profile` and `GET /api/v1/players/discover`); it does not change `UserProfile.showOnlineStatus` or general `GET /api/v1/users/:userId/profile`. *(Club-teammate access to `isDiscoverable = false` will be added with Club Management.)*
+  - `PlayerProfile.isDiscoverable = false` hides only the football profile (`GET /api/v1/players/:userId/profile` for non-teammates and `GET /api/v1/players/discover`); it does not change `UserProfile.showOnlineStatus` or general `GET /api/v1/users/:userId/profile`.
 
 #### `PATCH /api/v1/players/profile/me` — Update Player Experience, District, and Profile Details
 
@@ -930,14 +932,15 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
   - `skills` (comma-separated UUIDs or repeated `skills` query params): **ANY** matching semantics (player has at least one selected skill).
   - `minExperience` / `maxExperience` (non-negative integers, inclusive range; `minExperience > maxExperience` rejected with `400 VALIDATION_ERROR`).
   - `district` (`KeralaDistrict` enum of the 14 Kerala districts).
+  - `clubId` (UUID): Filter to players currently holding an `ACTIVE` `ClubMembership` in `clubId` (`ACTIVE` club).
   - `page` (positive integer >= `1`, default `1`), `limit` (positive integer `1..50`, default `20`).
-  - *(Planned for Club Management: `clubId` filtering and `currentClub` response field are not yet implemented; unknown query parameters return `400 VALIDATION_ERROR`.)*
+  - Unknown query parameters return `400 VALIDATION_ERROR`.
 - **Filter Combination & Enforced Rules:**
   - Different filter categories combine with **AND** semantics; when no filters are supplied, returns all eligible discoverable players ordered deterministically (`updatedAt DESC, id DESC`).
   - Includes only `User.status = ACTIVE` (`erasureCompletedAt = null`) and `PlayerProfile.isDiscoverable = true`.
   - Mutually excludes any user with a `UserBlock` relationship with the requester (either `requester -> target` or `target -> requester`).
   - Never returns `email`, `phoneNo`, `dateOfBirth`, `passwordHash`, or internal suspension/block metadata.
-- **Success Response (`200 OK`):** Standard paginated envelope (`data`: `[{ userId, userName, displayName, profileImage, location, experienceYears, district, positions, skills }]`, plus `pagination: { page, limit, totalItems, totalPages, hasNextPage, hasPreviousPage }` and `meta`).
+- **Success Response (`200 OK`):** Standard paginated envelope (`data`: `[{ userId, userName, displayName, profileImage, location, experienceYears, district, positions, skills, currentClub }]`, plus `pagination: { page, limit, totalItems, totalPages, hasNextPage, hasPreviousPage }` and `meta`).
 
 ---
 
@@ -947,42 +950,114 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 #### `POST /api/v1/manager-applications` — Submit Manager Application
 
-- **Purpose:** Submit a `ManagerApplication` with private `proof_document_url` object key and proposed club details for `ADMIN` review.
-- **Authentication:** Required (`ACTIVE` user)
+- **Purpose:** Submit a `ManagerApplication` with a staged supporting proof document (`proofDocumentKey` + single-use `proofUploadToken` issued by `POST /api/v1/uploads/presign` with `purpose = MANAGER_PROOF_DOCUMENT`) and proposed club details for `ADMIN` review. The backend validates ownership, consumes the single-use `uploadToken` in Redis, verifies S3 metadata and file signatures, promotes the proof into the **private** AWS S3 bucket (`private/manager-proofs/{userId}/{uuid}.{pdf|jpg|png}`), and persists the application inside an atomic PostgreSQL transaction locking the applicant's `User` row. Never trusts arbitrary client-provided S3 keys.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT; non-erased)
 - **Preconditions Enforced:**
   - User does not currently hold an active `MANAGER` `ClubMembership`.
-  - User does not have an existing `PENDING` `ManagerApplication`.
-  - If user's latest application was `REJECTED`, at least **30 days** must have elapsed since `reviewed_at`.
-- **Request Body:**
+  - User does not have an existing `PENDING` `ManagerApplication` (enforced atomically and via partial unique index `manager_applications_one_pending_per_user_idx`).
+  - If user's latest application was `REJECTED`, at least **30 days** have elapsed since `reviewed_at`.
+- **Request Body (strict; unknown keys rejected with `400 VALIDATION_ERROR`):**
 ```json
 {
   "reason": "Founder and coach of local 7s/11s academy",
-  "proofDocumentKey": "private/manager-proofs/550e8400.../doc.pdf",
+  "proofDocumentKey": "staging/manager-proofs/550e8400-e29b-41d4-a716-446655440000/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d.pdf",
+  "proofUploadToken": "<hmac-signed-single-use-upload-token>",
   "proposedClubName": "Malabar Strikers FC",
   "proposedDescription": "Amateur youth and senior club",
   "proposedLocation": "Calicut Beach Road",
   "proposedDistrict": "Kozhikode",
   "proposedContactEmail": "club@example.com",
-  "proposedContactPhone": "+919876543210",
-  "proposedLogoKey": "public/clubs/logos/uuid.webp",
-  "proposedCoverImageKey": "public/clubs/covers/uuid.webp"
+  "proposedContactPhone": "+919876543210"
 }
 ```
-- **Success Response (`201 Created`):** Returns created application with `status = PENDING`.
+- **Validation Rules:**
+  - `proofDocumentKey` (required, trimmed 1–512 chars) and `proofUploadToken` (required, trimmed 1–2048 chars).
+  - `proposedClubName` (required, trimmed 2–150 chars), `proposedLocation` (required, trimmed 2–150 chars), `proposedDistrict` (required `KeralaDistrict` enum of the 14 Kerala districts).
+  - `reason`, `proposedDescription` (optional nullable, trimmed 1–2000 chars); `proposedContactEmail` (optional nullable, trimmed lowercased valid email max 255 chars); `proposedContactPhone` (optional nullable, trimmed 1–20 chars matching `/^[0-9+\-\s()]+$/` with at least one digit).
+  - `proposedLogoKey` + `proposedLogoUploadToken` and `proposedCoverImageKey` + `proposedCoverImageUploadToken` are optional paired fields (each pair must be provided together if supplied and pass `CLUB_LOGO`/`CLUB_COVER_IMAGE` upload-token verification).
+- **Success Response (`201 Created`):** Returns created application with `status = PENDING` and `hasProofDocument: true` (never returns the internal private `proof_document_url` storage key):
+```json
+{
+  "success": true,
+  "data": {
+    "id": "770e8400-e29b-41d4-a716-446655440001",
+    "userId": "550e8400-e29b-41d4-a716-446655440000",
+    "reason": "Founder and coach of local 7s/11s academy",
+    "hasProofDocument": true,
+    "proposedClubName": "Malabar Strikers FC",
+    "proposedDescription": "Amateur youth and senior club",
+    "proposedLocation": "Calicut Beach Road",
+    "proposedDistrict": "Kozhikode",
+    "proposedContactEmail": "club@example.com",
+    "proposedContactPhone": "+919876543210",
+    "proposedLogoUrl": null,
+    "proposedCoverImageUrl": null,
+    "status": "PENDING",
+    "reviewedAt": null,
+    "rejectionReason": null,
+    "eligibleToReapplyAt": null,
+    "clubId": null,
+    "createdAt": "2026-12-07T18:10:00.000Z",
+    "updatedAt": "2026-12-07T18:10:00.000Z"
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
 - **Failure Cases:**
+  - `400 VALIDATION_ERROR`: Missing/invalid required fields, invalid Kerala district, malformed contact email/phone, unpaired media keys/tokens, or unknown fields.
+  - `400 FILE_VALIDATION_FAILED`: Staging proof missing, exceeds 10 MB, corrupt/spoofed PDF or image file.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 FORBIDDEN` / `ACCOUNT_*`: Caller is not `ACTIVE` or supplied an expired, already-consumed, wrong-purpose, or cross-user `proofDocumentKey` / `proofUploadToken`.
   - `409 MANAGER_APPLICATION_PENDING`: User already has a `PENDING` application.
-  - `409 MANAGER_APPLICATION_COOLDOWN`: Within **30-day** post-rejection cooldown (returns `eligibleAt`).
-  - `409 ALREADY_CLUB_MANAGER`: User already manages a club.
+  - `409 MANAGER_APPLICATION_COOLDOWN`: Within **30-day** post-rejection cooldown (`error.details.eligibleAt` included).
+  - `409 ALREADY_CLUB_MANAGER`: User already holds an active `MANAGER` `ClubMembership`.
+  - `503 STORAGE_UNAVAILABLE`: Private object storage service unavailable.
 
 #### `GET /api/v1/manager-applications/me` — Retrieve Own Manager Applications & Status
 
-- **Purpose:** Retrieve the user's submitted `ManagerApplication` history, current `status` (`PENDING`, `APPROVED`, `REJECTED`), `rejectionReason`, linked `clubId`, and 30-day reapplication eligibility timestamp (`eligibleToReapplyAt`).
-- **Authentication:** Required (`ACTIVE` user)
-- **Success Response (`200 OK`):** List/summary of user's applications (ordered newest first).
+- **Purpose:** Retrieve the authenticated user's submitted `ManagerApplication` history (ordered newest first: `createdAt DESC, id DESC`), `currentStatus` (`PENDING` | `APPROVED` | `REJECTED` | `null`), `rejectionReason`, linked `clubId`, and 30-day reapplication eligibility timestamp (`eligibleToReapplyAt`, populated when the latest application is `REJECTED`). Never returns internal private `proof_document_url` storage keys.
+- **Authentication:** Required (`ACTIVE` user via Bearer JWT)
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "data": {
+    "currentStatus": "PENDING",
+    "eligibleToReapplyAt": null,
+    "applications": [
+      {
+        "id": "770e8400-e29b-41d4-a716-446655440001",
+        "userId": "550e8400-e29b-41d4-a716-446655440000",
+        "reason": "Founder and coach of local 7s/11s academy",
+        "hasProofDocument": true,
+        "proposedClubName": "Malabar Strikers FC",
+        "proposedDescription": "Amateur youth and senior club",
+        "proposedLocation": "Calicut Beach Road",
+        "proposedDistrict": "Kozhikode",
+        "proposedContactEmail": "club@example.com",
+        "proposedContactPhone": "+919876543210",
+        "proposedLogoUrl": null,
+        "proposedCoverImageUrl": null,
+        "status": "PENDING",
+        "reviewedAt": null,
+        "rejectionReason": null,
+        "eligibleToReapplyAt": null,
+        "clubId": null,
+        "createdAt": "2026-12-07T18:10:00.000Z",
+        "updatedAt": "2026-12-07T18:10:00.000Z"
+      }
+    ]
+  },
+  "meta": { "requestId": "...", "timestamp": "..." }
+}
+```
+- **Failure Cases:**
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 ACCOUNT_*`: Caller account is not `ACTIVE`.
 
 #### `GET /api/v1/manager-applications/:applicationId/proof-url` — Get Presigned Download URL for Proof Document
 
-- **Purpose:** Generate a short-lived (2–5 minute) presigned GET URL to inspect the private `proof_document_url` stored in AWS S3.
+- **Purpose:** Verify private proof object existence and generate a short-lived (**5 minutes** / `300` seconds) AWS S3 presigned GET URL to inspect the private `proof_document_url`. Never exposes permanent S3 URLs or internal storage keys as public URLs.
 - **Authentication:** Required (`Bearer JWT`, `ACTIVE` user)
 - **Authorization:** Only the application owner (`application.user_id === currentUser.id`) or an `ADMIN` (`User.role === ADMIN`).
 - **Validation Rules:** `applicationId` must be a valid UUID v4.
@@ -991,7 +1066,7 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 {
   "success": true,
   "data": {
-    "downloadUrl": "https://storage.example.com/private/manager-proofs/...?X-Amz-Signature=...",
+    "downloadUrl": "https://storage.example.com/private/manager-proofs/...?X-Amz-Expires=300&X-Amz-Signature=...",
     "expiresInSeconds": 300
   },
   "meta": { "requestId": "...", "timestamp": "..." }
@@ -1001,16 +1076,18 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
   - `400 INVALID_REQUEST`: Malformed `applicationId` UUID.
   - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
   - `403 FORBIDDEN`: Authenticated user is neither the applicant owner nor an `ADMIN`.
-  - `404 RESOURCE_NOT_FOUND`: Application does not exist or proof object is no longer available (e.g., purged after 90-day post-resolution retention).
+  - `404 RESOURCE_NOT_FOUND`: Application does not exist or proof object is no longer available in private storage (e.g., purged after 90-day post-resolution retention).
+  - `503 STORAGE_UNAVAILABLE`: Private object storage service unavailable.
 
 #### `GET /api/v1/admin/manager-applications` — Admin Retrieve Manager Applications
 
-- **Purpose:** Retrieve paginated manager applications for administrative review (defaults to `status = PENDING`, ordered oldest-first `createdAt asc` or configurable).
+- **Purpose:** Retrieve paginated manager applications for administrative review (defaults to `status = PENDING`, ordered oldest-first `createdAt asc, id asc` or configurable).
 - **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
-- **Query Params & Validation Rules (Zod):**
+- **Query Params & Validation Rules (strict Zod schema; unknown keys rejected with `400 VALIDATION_ERROR`):**
   - `status` (optional enum: `PENDING` | `APPROVED` | `REJECTED`, default `PENDING`).
+  - `q` (optional trimmed non-empty string, max 100 chars): Case-insensitive partial match against `proposedClubName`, `proposedLocation`, `proposedDistrict`, and applicant `email`, `userName`, or `displayName`.
   - `page` (integer >= `1`, default `1`), `limit` (integer `1`–`50`, default `20`).
-  - `sortOrder` (optional: `asc` | `desc`, default `asc` ordered by `createdAt`).
+  - `sortOrder` (optional: `asc` | `desc`, default `asc` ordered by `createdAt, id`).
 - **Success Response (`200 OK`):**
 ```json
 {
@@ -1043,13 +1120,13 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 }
 ```
 - **Failure Cases:**
-  - `400 VALIDATION_ERROR`: Invalid `status`, `sortOrder`, or pagination parameters.
+  - `400 VALIDATION_ERROR`: Invalid `status`, `q`, `sortOrder`, unknown query key, or pagination parameters.
   - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
   - `403 FORBIDDEN`: Authenticated user does not have `User.role = ADMIN`.
 
 #### `GET /api/v1/admin/manager-applications/:applicationId` — Admin Retrieve Manager Application Details
 
-- **Purpose:** Retrieve full details for a single `ManagerApplication` during administrative review (applicant summary, proposed club metadata, review history, and whether proof document access is available via `GET /api/v1/manager-applications/:applicationId/proof-url`).
+- **Purpose:** Retrieve full details for a single `ManagerApplication` during administrative review (applicant summary limited to `userId`, `email`, `userName`, `displayName`, `status`, proposed club metadata, review history, and `hasProofDocument: true` so short-lived download URLs are generated through `GET /api/v1/manager-applications/:applicationId/proof-url`). Never exposes `passwordHash` or internal proof storage keys.
 - **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
 - **Validation Rules:** `applicationId` must be a valid UUID v4.
 - **Success Response (`200 OK`):**
@@ -1067,8 +1144,8 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
     "proposedDistrict": "Kozhikode",
     "proposedContactEmail": "club@example.com",
     "proposedContactPhone": "+919876543210",
-    "proposedLogoUrl": "https://cdn.example.com/public/clubs/logos/uuid.webp",
-    "proposedCoverImageUrl": "https://cdn.example.com/public/clubs/covers/uuid.webp",
+    "proposedLogoUrl": null,
+    "proposedCoverImageUrl": null,
     "reviewedBy": null,
     "reviewedAt": null,
     "rejectionReason": null,
@@ -1096,9 +1173,9 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 *(Preserves `POST` HTTP method per Section 3.1 for state-transition workflow actions.)*
 
-- **Purpose:** Approve a `PENDING` manager application (`status = APPROVED`, `reviewed_by = adminId`, `reviewed_at = now`). Does not grant a global role; unlocks club creation (`POST /api/v1/clubs`). *(Open decision: whether Week 1 also dispatches an active email or in-app notification upon approval remains pending confirmation; applicants currently inspect status via `GET /api/v1/manager-applications/me`.)*
+- **Purpose:** Atomically approve a `PENDING` manager application (`status = APPROVED`, `reviewed_by = adminId`, `reviewed_at = now`). Does not grant a global role and does not create `Club` or `ClubMembership` records immediately; unlocks club creation (`POST /api/v1/clubs` in Phase 3D). Applicants inspect decisions via `GET /api/v1/manager-applications/me` (no separate email notification is dispatched in Version 1).
 - **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
-- **Validation Rules:** `applicationId` must be a valid UUID v4; backend must verify `status === 'PENDING'` atomically to prevent duplicate/concurrent reviews.
+- **Validation Rules:** `applicationId` must be a valid UUID v4; backend executes an atomic conditional update (`WHERE id = applicationId AND status = 'PENDING'`) inside a transaction to prevent duplicate or concurrent reviews.
 - **Success Response (`200 OK`):**
 ```json
 {
@@ -1126,9 +1203,9 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 *(Preserves `POST` HTTP method per Section 3.1 for state-transition workflow actions.)*
 
-- **Purpose:** Reject a `PENDING` manager application (`status = REJECTED`, `reviewed_by = adminId`, `reviewed_at = now`, `rejection_reason`), starting the **30-day** reapplication cooldown (`eligibleToReapplyAt = reviewed_at + 30 days`). *(Open decisions: confirm whether `rejectionReason` is mandatory or optional per policy, and confirm whether an active email or in-app notification is sent in Week 1.)*
+- **Purpose:** Atomically reject a `PENDING` manager application (`status = REJECTED`, `reviewed_by = adminId`, `reviewed_at = now`, `rejection_reason`), starting the **30-day** reapplication cooldown (`eligibleToReapplyAt = reviewed_at + 30 days`) while preserving the application record. Applicants inspect decisions via `GET /api/v1/manager-applications/me` (no separate email notification is dispatched in Version 1).
 - **Authentication:** Required (`Bearer JWT`, `User.role = ADMIN`, `User.status = ACTIVE`)
-- **Validation Rules:** `applicationId` must be a valid UUID v4; `rejectionReason` trimmed string (max `1000` chars; mandatory vs. optional pending policy confirmation); backend verifies `status === 'PENDING'` atomically.
+- **Validation Rules:** `applicationId` must be a valid UUID v4; `rejectionReason` is a required trimmed non-empty string (`1`–`1000` chars; strict body schema); backend executes an atomic conditional update (`WHERE id = applicationId AND status = 'PENDING'`) inside a transaction.
 - **Request Body:** `{ "rejectionReason": "Supporting affiliation document is illegible." }`
 - **Success Response (`200 OK`):**
 ```json
@@ -1147,7 +1224,7 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 }
 ```
 - **Failure Cases:**
-  - `400 INVALID_REQUEST` / `VALIDATION_ERROR`: Malformed `applicationId` UUID or invalid `rejectionReason`.
+  - `400 INVALID_REQUEST` / `VALIDATION_ERROR`: Malformed `applicationId` UUID, missing/blank/oversized `rejectionReason`, or unknown body properties.
   - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
   - `403 FORBIDDEN`: Authenticated caller does not have `User.role = ADMIN`.
   - `404 RESOURCE_NOT_FOUND`: Manager application does not exist.
@@ -1159,63 +1236,71 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 #### `POST /api/v1/clubs` — Create Club After Manager Approval
 
-- **Purpose:** Create an `ACTIVE` `Club` using an `APPROVED` (and unlinked) `ManagerApplication`. Within a single PostgreSQL transaction: verifies no active `ClubMembership` for the user, enforces composite `(name, district)` uniqueness, creates `Club`, creates the creator's active `ClubMembership` (`role = MANAGER`, `status = ACTIVE`), and links `ManagerApplication.club_id`.
+- **Purpose:** Create an `ACTIVE` `Club` using an `APPROVED` (and unlinked) `ManagerApplication`. Within a single PostgreSQL transaction locking the applicant's `User` row: verifies `ACTIVE` non-erased account state, confirms no active `ClubMembership` for the user, confirms `applicationId` belongs to the caller with `status = APPROVED` and `club_id = null`, enforces composite `(name, district)` uniqueness, promotes optional staged `logoKey`+`logoUploadToken` / `coverImageKey`+`coverImageUploadToken` via AWS S3, creates `Club`, creates the creator's active `ClubMembership` (`role = MANAGER`, `status = ACTIVE`), and atomically links `ManagerApplication.club_id`.
 - **Authentication:** Required (`ACTIVE` user with an unlinked `APPROVED` `ManagerApplication`)
-- **Request Body:**
+- **Request Body (strict; unknown keys rejected with `400 VALIDATION_ERROR`):**
 ```json
 {
-  "applicationId": "app-uuid",
+  "applicationId": "770e8400-e29b-41d4-a716-446655440001",
   "name": "Malabar Strikers FC",
   "description": "Amateur youth and senior club",
   "location": "Calicut Beach Road",
   "district": "Kozhikode",
   "contactEmail": "club@example.com",
   "contactPhone": "+919876543210",
-  "logoKey": "public/clubs/logos/uuid.webp",
-  "coverImageKey": "public/clubs/covers/uuid.webp"
+  "logoKey": "staging/users/550e8400.../club-logos/uuid.png",
+  "logoUploadToken": "<hmac-signed-single-use-upload-token>",
+  "coverImageKey": "staging/users/550e8400.../club-covers/uuid.jpg",
+  "coverImageUploadToken": "<hmac-signed-single-use-upload-token>"
 }
 ```
-- **Success Response (`201 Created`):** Created `Club` + active `MANAGER` `ClubMembership`.
+- **Validation Rules:**
+  - `applicationId` (required UUID v4), `name` (required trimmed 2–150 chars), `location` (required trimmed 2–150 chars), `district` (required `KeralaDistrict` enum of the 14 Kerala districts).
+  - `description` (optional nullable trimmed 1–2000 chars), `contactEmail` (optional nullable lowercased valid email max 255 chars), `contactPhone` (optional nullable trimmed 1–20 chars matching `/^[0-9+\-\s()]+$/` with at least one digit).
+  - `logoKey` + `logoUploadToken` and `coverImageKey` + `coverImageUploadToken` must be paired when supplied (`CLUB_LOGO` / `CLUB_COVER_IMAGE` upload tokens validated for purpose, ownership, expiry, and single use).
+- **Success Response (`201 Created`):** Created `Club` detail view (`{ club, membership }`) with active `MANAGER` `ClubMembership`.
 - **Failure Cases:**
-  - `403 MANAGER_APPROVAL_REQUIRED`: No `APPROVED` unlinked `ManagerApplication`.
+  - `400 VALIDATION_ERROR` / `FILE_VALIDATION_FAILED`: Invalid fields/district, unpaired media tokens, or invalid/corrupt image payload.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
+  - `403 MANAGER_APPROVAL_REQUIRED` / `FORBIDDEN`: No unlinked `APPROVED` `ManagerApplication` owned by caller, or invalid/replayed/cross-user media upload token.
   - `409 USER_ALREADY_IN_CLUB`: User already holds an active `ClubMembership` (either `MANAGER` or `PLAYER`).
   - `409 CLUB_NAME_EXISTS_IN_DISTRICT`: `(name, district)` already exists (including reserved `INACTIVE` clubs).
 
 #### `GET /api/v1/clubs` — Discover / List Clubs
 
-- **Purpose:** Paginated search of clubs (default `status = ACTIVE`) by `q` (name) and `district` so players can discover clubs and submit join requests.
+- **Purpose:** Paginated search of `ACTIVE` clubs (`status = ACTIVE`) by `q` (`name` case-insensitive substring) and `district` so players can discover clubs. Excludes `INACTIVE` and `SUSPENDED` clubs.
 - **Authentication:** Required (`ACTIVE` user)
-- **Query Params:** `q`, `district`, `page`, `limit`, `sortBy` (`name` | `createdAt`), `sortOrder`.
-- **Success Response (`200 OK`):** Paginated list of public club summaries.
+- **Query Params (strict Zod):** `q` (1–100 chars), `district` (`KeralaDistrict`), `page` (`>= 1`, default `1`), `limit` (`1..50`, default `20`), `sortBy` (`name` | `createdAt`, default `createdAt`), `sortOrder` (`asc` | `desc`, default `desc`).
+- **Success Response (`200 OK`):** Paginated list of public club summaries (`id`, `name`, `description`, `logoUrl`, `coverImageUrl`, `location`, `district`, `status`, `activeMemberCount`, `createdAt`).
 
 #### `GET /api/v1/clubs/:clubId` — Retrieve Club Details / Public Profile
 
-- **Purpose:** Retrieve club profile details (`id`, `name`, `description`, `logoUrl`, `coverImageUrl`, `location`, `district`, `contactEmail`, `contactPhone`, `status`, active member count, and active manager public summary). Public club details remain accessible regardless of `UserBlock` relationships.
+- **Purpose:** Retrieve club profile details (`id`, `name`, `description`, `logoUrl`, `coverImageUrl`, `location`, `district`, `contactEmail`, `contactPhone`, `status`, `activeMemberCount`, `manager`, `createdAt`, `updatedAt`). Public club details remain accessible regardless of `UserBlock` relationships; `manager` is `null` when no active `MANAGER` membership exists (e.g., after deactivation). Never exposes manager-application proof keys or private credentials.
 - **Authentication:** Required (`ACTIVE` user)
-- **Success Response (`200 OK`):** Club detail object (`404` if not found).
+- **Success Response (`200 OK`):** Club detail object (`400 INVALID_REQUEST` on malformed UUID, `404 RESOURCE_NOT_FOUND` if club does not exist).
 
 #### `PATCH /api/v1/clubs/:clubId` — Update Club Profile
 
-- **Purpose:** Directly update operational club profile fields (`description`, `location`, `contactEmail`, `contactPhone`, `logoKey`, `coverImageKey`) per the approved Week 1 edit policy. Identity fields (`name`, `district`) are **locked** after creation in MVP.
+- **Purpose:** Directly update operational club profile fields (`description`, `location`, `contactEmail`, `contactPhone`, `logoKey`+`logoUploadToken` / `null`, `coverImageKey`+`coverImageUploadToken` / `null`) while locking club `status = ACTIVE` and manager authority inside a transaction. Omitted fields preserve existing values. Identity fields (`name`, `district`) are **locked** after creation in MVP. Replaced public media is cleaned up best-effort after commit; failed updates roll back newly uploaded media without touching existing references.
 - **Authentication:** Required (`ACTIVE` user holding active `MANAGER` `ClubMembership` in `clubId`)
-- **Request Body:** Partial subset of `{ "description", "location", "contactEmail", "contactPhone", "logoKey", "coverImageKey" }`.
-- **Success Response (`200 OK`):** Updated `Club` profile.
-- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION` (not active `MANAGER` of `clubId`), `400 VALIDATION_ERROR` (e.g., attempting to send locked `name`/`district`).
+- **Request Body:** Strict non-empty partial subset of `{ "description", "location", "contactEmail", "contactPhone", "logoKey", "logoUploadToken", "coverImageKey", "coverImageUploadToken" }`.
+- **Success Response (`200 OK`):** Updated `Club` detail view.
+- **Failure Cases:** `400 VALIDATION_ERROR` (empty body, invalid values, unpaired tokens, or attempting to send locked `name`/`district`), `403 UNAUTHORIZED_CLUB_ACTION` / `FORBIDDEN` (not active `MANAGER` of `clubId` or invalid/wrong-club media token), `404 RESOURCE_NOT_FOUND`, `409 INVALID_CLUB_STATE` (club is `INACTIVE` or `SUSPENDED`).
 
 #### `GET /api/v1/clubs/:clubId/members` — Retrieve Active Club Members
 
-- **Purpose:** List current `ACTIVE` members of `clubId` (`role`: `MANAGER` | `PLAYER`, `joinedAt`, public `UserProfile` summary, optional `PlayerProfile` positions).
+- **Purpose:** List current `ACTIVE` members of `clubId` (`membershipId`, `userId`, `role`: `MANAGER` | `PLAYER`, `joinedAt`, public `UserProfile` summary, optional `PlayerProfile` positions ordered primary-first). Never exposes email, phone number, date of birth, password hash, or manager-application proofs.
 - **Authentication:** Required (`ACTIVE` user)
-- **Query Params:** `role` (`MANAGER` | `PLAYER`), `page`, `limit`.
-- **Success Response (`200 OK`):** Paginated active member list.
+- **Query Params (strict Zod):** `role` (`MANAGER` | `PLAYER`), `page` (`>= 1`, default `1`), `limit` (`1..50`, default `20`).
+- **Success Response (`200 OK`):** Paginated active member list (`400 VALIDATION_ERROR` on invalid query params, `404 RESOURCE_NOT_FOUND` if club does not exist).
 
 #### `POST /api/v1/clubs/:clubId/deactivate` — Deactivate Club
 
-- **Purpose:** Transition an `ACTIVE` club's `status` to `INACTIVE` while preserving all historical membership records and reserving `(name, district)` (normal deactivation does not permanently delete the club). All preconditions and updates execute atomically inside the final request transaction (no separate preview endpoint required; active members can be inspected via `GET /api/v1/clubs/:clubId/members`).
+- **Purpose:** Transition an `ACTIVE` club's `status` to `INACTIVE` while preserving all historical club, application, and membership records and reserving `(name, district)`. All preconditions and updates execute atomically inside one PostgreSQL transaction locking the `Club` row (no separate preview or password body required).
 - **Authentication:** Required (`ACTIVE` user holding the active `MANAGER` `ClubMembership` in `clubId`)
 - **Preconditions & Transactional Behaviour:**
   1. Only the current authorized active `MANAGER` of `clubId` can initiate deactivation.
-  2. The club must have **zero active `PLAYER` memberships** (`ClubMembership` with `role = PLAYER`, `status = ACTIVE`); if any active `PLAYER` remains, the request is rejected (`422 CLUB_HAS_ACTIVE_PLAYERS`) and the manager must arrange for players to leave or be removed first.
+  2. The club must have **zero active `PLAYER` memberships** (`ClubMembership` with `role = PLAYER`, `status = ACTIVE`); otherwise rejected (`422 CLUB_HAS_ACTIVE_PLAYERS`).
   3. Within one PostgreSQL transaction: closes the manager's own active `ClubMembership` (`status = LEFT`, `left_at = now`), cancels all `PENDING` `ClubInvitation`s (`status = CANCELLED`), cancels all `PENDING` `ClubJoinRequest`s (`status = CANCELLED`), cancels any `PENDING` `ClubManagerTransfer` (`status = CANCELLED`), and sets `Club.status = INACTIVE`.
 - **Success Response (`200 OK`):**
 ```json
@@ -1227,13 +1312,17 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
     "managerMembershipStatus": "LEFT",
     "cancelledInvitationsCount": 2,
     "cancelledJoinRequestsCount": 1,
+    "cancelledManagerTransfersCount": 0,
     "nameDistrictReserved": true
   },
   "meta": { "requestId": "...", "timestamp": "..." }
 }
 ```
 - **Failure Cases:**
+  - `400 INVALID_REQUEST`: Malformed `clubId` UUID.
+  - `401 UNAUTHORIZED`: Missing, invalid, expired, or revoked JWT.
   - `403 UNAUTHORIZED_CLUB_ACTION`: Caller is not the active `MANAGER` of `clubId`.
+  - `404 RESOURCE_NOT_FOUND`: Club does not exist.
   - `422 CLUB_HAS_ACTIVE_PLAYERS`: Club still has one or more active `PLAYER` memberships.
   - `409 INVALID_CLUB_STATE`: Club is already `INACTIVE` or `SUSPENDED`.
 
@@ -1243,43 +1332,46 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 
 - **Purpose:** Active club `MANAGER` invites an eligible `ACTIVE` user to join `clubId` as a `PLAYER` (`ClubInvitation`, `status = PENDING`, `expires_at = now + 7 days`).
 - **Authentication:** Required (active `MANAGER` of `clubId`)
-- **Preconditions:** Target user is `ACTIVE`, has no active `ClubMembership`, no existing `PENDING` invitation for `(clubId, invitedUserId)` (max 1), and no directional `UserBlock` between manager and target user.
-- **Request Body:** `{ "invitedUserId": "target-user-uuid" }`
+- **Preconditions:** Target user (resolved from unique `username`) is `ACTIVE`, has no active `ClubMembership`, no existing `PENDING` invitation or `PENDING` join request for `(clubId, invitedUserId)` (max 1), and no directional `UserBlock` between manager and target user.
+- **Request Body:** `{ "username": "player_username" }` (trimmed and lowercased; validated against TryTrial username rules)
 - **Success Response (`201 Created`):** Created `ClubInvitation` (`status = PENDING`, `expiresAt`).
-- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION` / `USER_BLOCK_RESTRICTED`, `409 USER_ALREADY_IN_CLUB` / `DUPLICATE_PENDING_INVITATION`.
+- **Failure Cases:** `400 VALIDATION_ERROR` (including self-invitation), `403 UNAUTHORIZED_CLUB_ACTION` / `USER_BLOCK_RESTRICTED`, `404 RESOURCE_NOT_FOUND` / `USER_NOT_FOUND`, `409 INVALID_CLUB_STATE` / `USER_ALREADY_IN_CLUB` / `DUPLICATE_PENDING_INVITATION` / `DUPLICATE_PENDING_JOIN_REQUEST`.
 
 #### `GET /api/v1/club-invitations/received` — Retrieve Received Invitations
 
-- **Purpose:** Retrieve `ClubInvitation`s addressed to the authenticated user.
+- **Purpose:** Retrieve `ClubInvitation`s addressed to the authenticated user (lazily expiring stale `PENDING` invitations).
 - **Authentication:** Required (`ACTIVE` user)
 - **Query Params:** `status` (`PENDING` | `ACCEPTED` | `DECLINED` | `CANCELLED` | `EXPIRED`), `page`, `limit`.
 - **Success Response (`200 OK`):** Paginated list of received invitations with club summary.
 
 #### `GET /api/v1/clubs/:clubId/invitations` — Retrieve Sent Club Invitations
 
-- **Purpose:** Active `MANAGER` retrieves invitations sent by `clubId`.
+- **Purpose:** Active `MANAGER` retrieves invitations sent by `clubId` (lazily expiring stale `PENDING` invitations).
 - **Authentication:** Required (active `MANAGER` of `clubId`)
 - **Query Params:** `status`, `page`, `limit`.
 - **Success Response (`200 OK`):** Paginated list of sent invitations.
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION`, `404 RESOURCE_NOT_FOUND`.
 
 #### `POST /api/v1/club-invitations/:invitationId/accept` — Accept Club Invitation
 
-- **Purpose:** Invited user accepts a `PENDING`, unexpired (`expires_at > now`) `ClubInvitation`. Inside one PostgreSQL transaction: verifies ownership, `PENDING` non-expiry, no active `ClubMembership`, `ACTIVE` club with active `MANAGER`, no `UserBlock` -> sets invitation `ACCEPTED` (`responded_at = now`) and creates active `PLAYER` `ClubMembership`.
+- **Purpose:** Invited user accepts a `PENDING`, unexpired (`expires_at > now`) `ClubInvitation`. Inside one PostgreSQL transaction: verifies ownership, `PENDING` non-expiry, no active `ClubMembership`, `ACTIVE` club with active `MANAGER`, no `UserBlock` -> sets invitation `ACCEPTED` (`responded_at = now`), creates active `PLAYER` `ClubMembership`, and cancels all other `PENDING` invitations and join requests for that user across all clubs.
 - **Authentication:** Required (`ACTIVE` user matching `invited_user_id`)
 - **Success Response (`200 OK`):** `{ "invitation": { ... }, "membership": { ... } }`.
-- **Failure Cases:** `403 FORBIDDEN` / `USER_BLOCK_RESTRICTED`, `409 INVITATION_NOT_PENDING` / `INVITATION_EXPIRED` / `USER_ALREADY_IN_CLUB`.
+- **Failure Cases:** `403 FORBIDDEN` / `USER_BLOCK_RESTRICTED`, `404 RESOURCE_NOT_FOUND`, `409 INVALID_CLUB_STATE` / `INVITATION_NOT_PENDING` / `INVITATION_EXPIRED` / `USER_ALREADY_IN_CLUB`.
 
 #### `POST /api/v1/club-invitations/:invitationId/decline` — Decline Club Invitation
 
 - **Purpose:** Invited user declines a `PENDING`, unexpired `ClubInvitation` (`status = DECLINED`, `responded_at = now`). Creates no membership.
 - **Authentication:** Required (`ACTIVE` user matching `invited_user_id`)
 - **Success Response (`200 OK`):** Updated `ClubInvitation` (`status = DECLINED`).
+- **Failure Cases:** `403 FORBIDDEN`, `404 RESOURCE_NOT_FOUND`, `409 INVITATION_NOT_PENDING` / `INVITATION_EXPIRED`.
 
 #### `POST /api/v1/club-invitations/:invitationId/cancel` — Cancel Pending Club Invitation
 
-- **Purpose:** Club's active `MANAGER` cancels a `PENDING` invitation (`status = CANCELLED`).
+- **Purpose:** Club's active `MANAGER` cancels a `PENDING`, unexpired invitation (`status = CANCELLED`).
 - **Authentication:** Required (active `MANAGER` of the invitation's club)
 - **Success Response (`200 OK`):** Updated `ClubInvitation` (`status = CANCELLED`).
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION`, `404 RESOURCE_NOT_FOUND`, `409 INVALID_CLUB_STATE` / `INVITATION_NOT_PENDING` / `INVITATION_EXPIRED`.
 
 ### 7.D Club Join Requests (Separate from Invitations)
 
@@ -1290,12 +1382,12 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 - **Preconditions:**
   - User has no active `ClubMembership`.
   - Target `Club` is `ACTIVE`.
-  - No existing `PENDING` `ClubJoinRequest` for `(clubId, userId)`.
+  - No existing `PENDING` `ClubJoinRequest` or `PENDING` `ClubInvitation` for `(clubId, userId)`.
   - User's latest `ClubMembership` in `clubId` is **not** `REMOVED` (removed players can only return via manager `ClubInvitation`; `LEFT` players may apply).
   - No active **7-day** rejection cooldown (`eligible_to_request_at > now`).
   - No directional `UserBlock` between user and `clubId`'s active `MANAGER`.
 - **Success Response (`201 Created`):** Created `ClubJoinRequest` (`status = PENDING`).
-- **Failure Cases:** `409 USER_ALREADY_IN_CLUB`, `409 DUPLICATE_PENDING_JOIN_REQUEST`, `409 JOIN_REQUEST_COOLDOWN`, `403 REMOVED_PLAYER_MUST_BE_INVITED` / `USER_BLOCK_RESTRICTED`.
+- **Failure Cases:** `403 REMOVED_PLAYER_MUST_BE_INVITED` / `USER_BLOCK_RESTRICTED`, `404 RESOURCE_NOT_FOUND`, `409 INVALID_CLUB_STATE` / `USER_ALREADY_IN_CLUB` / `DUPLICATE_PENDING_INVITATION` / `DUPLICATE_PENDING_JOIN_REQUEST` / `JOIN_REQUEST_COOLDOWN`.
 
 #### `GET /api/v1/club-join-requests/me` — Retrieve Own Join Requests
 
@@ -1308,25 +1400,28 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 - **Purpose:** Requesting user cancels their own `PENDING` `ClubJoinRequest` (`status = CANCELLED`) with **no** cooldown penalty.
 - **Authentication:** Required (`ACTIVE` user owning the request)
 - **Success Response (`200 OK`):** Updated `ClubJoinRequest` (`status = CANCELLED`).
+- **Failure Cases:** `403 FORBIDDEN`, `404 RESOURCE_NOT_FOUND`, `409 INVALID_REQUEST_STATE`.
 
 #### `GET /api/v1/clubs/:clubId/join-requests` — Manager Retrieves Club Join Requests
 
 - **Purpose:** Active `MANAGER` retrieves `ClubJoinRequest`s for `clubId` (default `status = PENDING`).
 - **Authentication:** Required (active `MANAGER` of `clubId`)
 - **Query Params:** `status`, `page`, `limit`.
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION`, `404 RESOURCE_NOT_FOUND`.
 
 #### `POST /api/v1/clubs/:clubId/join-requests/:requestId/approve` — Manager Approves Join Request
 
-- **Purpose:** Within one PostgreSQL transaction: verify active `MANAGER` of `clubId`, verify `PENDING`, recheck requesting user still has no active `ClubMembership`, mark `APPROVED` (`reviewed_by`, `reviewed_at`), and create active `PLAYER` `ClubMembership`.
+- **Purpose:** Within one PostgreSQL transaction: verify active `MANAGER` of `clubId`, verify `PENDING`, recheck requesting user still has no active `ClubMembership`, mark `APPROVED` (`reviewed_by`, `reviewed_at`), create active `PLAYER` `ClubMembership`, and cancel all other `PENDING` invitations and join requests for that user across all clubs.
 - **Authentication:** Required (active `MANAGER` of `clubId`)
 - **Success Response (`200 OK`):** `{ "joinRequest": { ... }, "membership": { ... } }`.
-- **Failure Cases:** `409 USER_ALREADY_IN_CLUB` / `INVALID_REQUEST_STATE`, `403 UNAUTHORIZED_CLUB_ACTION`.
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION` / `USER_BLOCK_RESTRICTED`, `404 RESOURCE_NOT_FOUND` / `USER_NOT_FOUND`, `409 INVALID_CLUB_STATE` / `USER_ALREADY_IN_CLUB` / `INVALID_REQUEST_STATE`.
 
 #### `POST /api/v1/clubs/:clubId/join-requests/:requestId/reject` — Manager Rejects Join Request
 
 - **Purpose:** Active `MANAGER` rejects a `PENDING` `ClubJoinRequest` (`status = REJECTED`, `reviewed_by`, `reviewed_at`, `eligible_to_request_at = reviewed_at + 7 days`).
 - **Authentication:** Required (active `MANAGER` of `clubId`)
 - **Success Response (`200 OK`):** Updated `ClubJoinRequest` (`status = REJECTED`, `eligibleToRequestAt`).
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION`, `404 RESOURCE_NOT_FOUND`, `409 INVALID_CLUB_STATE` / `INVALID_REQUEST_STATE`.
 
 ### 7.E Membership Management
 
@@ -1346,21 +1441,22 @@ TryTrial supports Google sign-in and registration using the **backend-driven OAu
 - **Purpose:** Active `MANAGER` views historical and active `ClubMembership` records for `clubId` (including `leftAt`, `removedBy`, `removalReason`).
 - **Authentication:** Required (active `MANAGER` of `clubId`)
 - **Query Params:** `status` (`ACTIVE` | `LEFT` | `REMOVED`), `page`, `limit`.
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION`, `404 RESOURCE_NOT_FOUND`.
 
 #### `POST /api/v1/clubs/:clubId/leave` — Leave Club
 
-- **Purpose:** Active `PLAYER` member voluntarily leaves `clubId`. Inside a PostgreSQL transaction: updates existing `ClubMembership` row to `status = LEFT` and `left_at = now` (preserving history) and revokes club-only (and future club chat) access immediately. Rejoining later creates a new `ClubMembership` row.
+- **Purpose:** Active `PLAYER` member voluntarily leaves `clubId`. Inside a PostgreSQL transaction: updates existing `ClubMembership` row to `status = LEFT` and `left_at = now` (preserving history), cancels any `PENDING` `ClubManagerTransfer` naming the departing player as `newManagerId`, and revokes club-only access immediately. Rejoining later creates a new `ClubMembership` row.
 - **Authentication:** Required (`ACTIVE` user with active `PLAYER` membership in `clubId`)
 - **Success Response (`200 OK`):** Updated `ClubMembership` (`status = LEFT`, `leftAt`).
-- **Failure Cases:** `422 MANAGER_CANNOT_LEAVE_CLUB` (must transfer manager first), `404 ACTIVE_MEMBERSHIP_NOT_FOUND`.
+- **Failure Cases:** `404 RESOURCE_NOT_FOUND` / `ACTIVE_MEMBERSHIP_NOT_FOUND`, `409 INVALID_CLUB_STATE`, `422 MANAGER_CANNOT_LEAVE_CLUB` (must transfer manager or deactivate club first).
 
 #### `POST /api/v1/clubs/:clubId/members/:userId/remove` — Manager Removes Club Member
 
-- **Purpose:** Active `MANAGER` removes an active `PLAYER` member from `clubId`. Inside a PostgreSQL transaction: updates existing `ClubMembership` row to `status = REMOVED`, `left_at = now`, `removed_by = managerId`, `removal_reason` (preserving history) and revokes club-only (and future club chat) access immediately. Removed player can return only via `ClubInvitation`.
+- **Purpose:** Active `MANAGER` removes an active `PLAYER` member from `clubId`. Inside a PostgreSQL transaction: updates existing `ClubMembership` row to `status = REMOVED`, `left_at = now`, `removed_by = managerId`, `removal_reason` (preserving history), cancels any `PENDING` `ClubManagerTransfer` naming the removed player as `newManagerId`, and revokes club-only access immediately. Removed player can return only via `ClubInvitation`.
 - **Authentication:** Required (active `MANAGER` of `clubId`)
 - **Request Body:** `{ "removalReason": "Inactive for 3 months" }` (optional)
 - **Success Response (`200 OK`):** Updated `ClubMembership` (`status = REMOVED`, `leftAt`, `removedBy`).
-- **Failure Cases:** `422 CANNOT_REMOVE_SELF_AS_MANAGER`, `404 ACTIVE_PLAYER_MEMBERSHIP_NOT_FOUND`, `403 UNAUTHORIZED_CLUB_ACTION`.
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION`, `404 RESOURCE_NOT_FOUND` / `ACTIVE_PLAYER_MEMBERSHIP_NOT_FOUND`, `409 INVALID_CLUB_STATE`, `422 CANNOT_REMOVE_SELF_AS_MANAGER`.
 
 ### 7.F Club Manager Transfer
 
@@ -1372,32 +1468,35 @@ Per the approved MVP design, manager transfer uses dual consent (current manager
 - **Authentication:** Required (active `MANAGER` of `clubId`)
 - **Request Body:** `{ "newManagerId": "player-user-uuid" }`
 - **Success Response (`201 Created`):** Created `ClubManagerTransfer` (`status = PENDING`, `expiresAt`).
-- **Failure Cases:** `422 INVALID_TRANSFER_TARGET` (not active `PLAYER` in same club, or self-transfer), `403 USER_BLOCK_RESTRICTED` (either participant blocked the other), `409 PENDING_TRANSFER_EXISTS`.
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION` / `USER_BLOCK_RESTRICTED`, `404 RESOURCE_NOT_FOUND`, `409 INVALID_CLUB_STATE` / `PENDING_TRANSFER_EXISTS`, `422 INVALID_TRANSFER_TARGET`.
 
 #### `GET /api/v1/clubs/:clubId/manager-transfers/current` — Retrieve Transfer Request & Status
 
-- **Purpose:** Retrieve the current `PENDING` (or latest) `ClubManagerTransfer` and status (`PENDING`, `ACCEPTED`, `REJECTED`, `CANCELLED`, `EXPIRED`) for `clubId`.
+- **Purpose:** Retrieve the current `PENDING` (or latest) `ClubManagerTransfer` and status (`PENDING`, `ACCEPTED`, `REJECTED`, `CANCELLED`, `EXPIRED`) for `clubId` (lazily expiring stale `PENDING` transfers). Former managers who are no longer the active `MANAGER` cannot access this endpoint.
 - **Authentication:** Required (active `MANAGER` of `clubId` or the proposed `newManagerId`)
-- **Success Response (`200 OK`):** Transfer details object (`404` if none).
+- **Success Response (`200 OK`):** Transfer details object.
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION` / `FORBIDDEN`, `404 RESOURCE_NOT_FOUND`.
 
 #### `POST /api/v1/clubs/:clubId/manager-transfers/:transferId/accept` — Accept Manager Transfer
 
 - **Purpose:** Proposed `new_manager_id` accepts a `PENDING`, unexpired (`expires_at > now`) transfer. Inside one PostgreSQL transaction: verifies `current_manager_id` is still active `MANAGER`, `new_manager_id` is still active `PLAYER` in `clubId` (and manages no other club), and neither participant has blocked the other via `UserBlock`; updates previous manager's `ClubMembership.role` to `PLAYER`, updates new manager's `ClubMembership.role` to `MANAGER`, and sets transfer `status = ACCEPTED`, `responded_at = now`, `completed_at = now`.
 - **Authentication:** Required (`ACTIVE` user matching `new_manager_id`)
 - **Success Response (`200 OK`):** `{ "transfer": { ... }, "newManagerMembership": { ... }, "previousManagerMembership": { ... } }`.
-- **Failure Cases:** `403 FORBIDDEN` / `USER_BLOCK_RESTRICTED`, `409 TRANSFER_EXPIRED` / `INVALID_TRANSFER_STATE`, `422 INVALID_TRANSFER_TARGET`.
+- **Failure Cases:** `403 FORBIDDEN` / `USER_BLOCK_RESTRICTED`, `404 RESOURCE_NOT_FOUND`, `409 INVALID_CLUB_STATE` / `TRANSFER_EXPIRED` / `INVALID_TRANSFER_STATE`, `422 INVALID_TRANSFER_TARGET`.
 
 #### `POST /api/v1/clubs/:clubId/manager-transfers/:transferId/reject` — Reject Manager Transfer
 
 - **Purpose:** Proposed `new_manager_id` declines the transfer (`status = REJECTED`, `responded_at = now`). Memberships remain unchanged.
 - **Authentication:** Required (`ACTIVE` user matching `new_manager_id`)
 - **Success Response (`200 OK`):** Updated `ClubManagerTransfer` (`status = REJECTED`).
+- **Failure Cases:** `403 FORBIDDEN`, `404 RESOURCE_NOT_FOUND`, `409 TRANSFER_EXPIRED` / `INVALID_TRANSFER_STATE`.
 
 #### `POST /api/v1/clubs/:clubId/manager-transfers/:transferId/cancel` — Cancel Manager Transfer
 
 - **Purpose:** Current `MANAGER` cancels a `PENDING` transfer before acceptance (`status = CANCELLED`). Memberships remain unchanged.
 - **Authentication:** Required (active `MANAGER` of `clubId`)
 - **Success Response (`200 OK`):** Updated `ClubManagerTransfer` (`status = CANCELLED`).
+- **Failure Cases:** `403 UNAUTHORIZED_CLUB_ACTION`, `404 RESOURCE_NOT_FOUND`, `409 TRANSFER_EXPIRED` / `INVALID_TRANSFER_STATE`.
 
 ---
 
@@ -1528,25 +1627,37 @@ TryTrial uses an application-level AWS S3 storage abstraction (`IFileStorageServ
 | `404` | `RESOURCE_NOT_FOUND` | Requested profile, club, application, invitation, join request, or transfer not found |
 | `404` | `USER_NOT_FOUND` | Target user does not exist or is not an eligible `ACTIVE` account |
 | `404` | `BLOCK_RELATIONSHIP_NOT_FOUND` | Directional `UserBlock` owned by caller was not found |
+| `404` | `ACTIVE_MEMBERSHIP_NOT_FOUND` | Caller does not hold an `ACTIVE` `ClubMembership` in the target club |
+| `404` | `ACTIVE_PLAYER_MEMBERSHIP_NOT_FOUND` | Target user does not hold an `ACTIVE` `PLAYER` `ClubMembership` in the target club |
 | `409` | `DUPLICATE_RESOURCE` | Generic uniqueness conflict (e.g., `USERNAME_TAKEN`, `DUPLICATE_PLAYER_POSITION`) |
 | `409` | `ACCOUNT_ALREADY_VERIFIED` | Account email address is already verified (`ACTIVE`) |
 | `409` | `EMAIL_ALREADY_REGISTERED` | Email already exists in `User` |
+| `409` | `ALREADY_CLUB_MANAGER` | Applicant already holds an active `MANAGER` `ClubMembership` |
 | `409` | `MANAGER_APPLICATION_COOLDOWN` | Applicant rejected within the last **30 days** |
 | `409` | `MANAGER_APPLICATION_PENDING` | Applicant already has a `PENDING` `ManagerApplication` |
 | `409` | `INVALID_APPLICATION_STATE` | `ManagerApplication` is already `APPROVED` or `REJECTED` (not `PENDING`) |
+| `409` | `INVALID_CLUB_STATE` | `Club` is already `INACTIVE` or `SUSPENDED` and does not permit the action |
 | `409` | `CLUB_NAME_EXISTS_IN_DISTRICT` | `Club(name, district)` already exists (including reserved `INACTIVE` clubs) |
 | `409` | `USER_ALREADY_IN_CLUB` | User already holds an active `ClubMembership` |
 | `409` | `CLUB_ALREADY_HAS_MANAGER` | Club already has an active `MANAGER` membership |
 | `409` | `DUPLICATE_PENDING_INVITATION` | `PENDING` `ClubInvitation` already exists for `(club_id, invited_user_id)` |
+| `409` | `INVITATION_NOT_PENDING` | `ClubInvitation` is not in `PENDING` state |
+| `409` | `INVITATION_EXPIRED` | `ClubInvitation` has passed `expires_at` (lazily persisted as `EXPIRED`) |
 | `409` | `DUPLICATE_PENDING_JOIN_REQUEST` | `PENDING` `ClubJoinRequest` already exists for `(club_id, user_id)` |
+| `409` | `INVALID_REQUEST_STATE` | `ClubJoinRequest` is not in `PENDING` state |
 | `409` | `JOIN_REQUEST_COOLDOWN` | Within **7-day** `eligible_to_request_at` cooldown after rejection |
 | `409` | `PENDING_TRANSFER_EXISTS` | Club already has a `PENDING` `ClubManagerTransfer` |
+| `409` | `TRANSFER_EXPIRED` | `ClubManagerTransfer` has passed `expires_at` (lazily persisted as `EXPIRED`) |
+| `409` | `INVALID_TRANSFER_STATE` | `ClubManagerTransfer` is not in `PENDING` state |
 | `409` | `ERASURE_CANCELLATION_EXPIRED` | Erasure grace period elapsed or erasure already completed |
 | `409` | `USER_ALREADY_BLOCKED` | Duplicate `UserBlock` pair |
 | `422` | `INVALID_MEMBERSHIP_STATE` | Operation invalid for current membership state (e.g., manager leaving without transfer, removing self) |
 | `422` | `INVALID_ACCOUNT_STATE` | Account state does not allow the operation (e.g., reactivating `PENDING_VERIFICATION` or erasure-completed account) |
 | `422` | `CLUB_HAS_ACTIVE_PLAYERS` | Club deactivation rejected because active `PLAYER` memberships still exist |
 | `422` | `INVALID_TRANSFER_TARGET` | Proposed new manager is not an active `PLAYER` in the same club |
+| `422` | `MANAGER_CANNOT_LEAVE_CLUB` | Active club `MANAGER` cannot leave without first transferring leadership or deactivating the club |
+| `422` | `CANNOT_REMOVE_SELF_AS_MANAGER` | Active club `MANAGER` cannot remove themselves via member removal |
+| `422` | `SOLE_CLUB_MANAGER_CANNOT_DEACTIVATE` | Account cannot be deactivated or erased while holding sole active `MANAGER` membership of an `ACTIVE` club |
 | `429` | `OTP_ATTEMPT_LIMIT_EXCEEDED` | 5 failed OTP verification attempts reached; OTP invalidated |
 | `429` | `OTP_RESEND_COOLDOWN` | Resend requested within 60-second cooldown or >5 resends/hour |
 | `429` | `RATE_LIMIT_EXCEEDED` | Endpoint rate limit exceeded |
@@ -1663,7 +1774,7 @@ All six Week 1 API requirement and documentation conflicts have been resolved an
 
 - **Retention defaults legal/business sign-off:** Verify the proposed operational defaults (**90-day** post-resolution proof file purge, **30-day** account-erasure grace period, and **30-day** Loki log retention in staging/production) against applicable legal and business requirements prior to production launch.
 - **Account erasure edge case:** Confirm whether user-initiated erasure cancellation via `POST /api/v1/users/me/erasure-request/cancel` also requires password re-entry in addition to the short-lived `erasureActionToken` when accessed from a fresh browser session.
-- **Week 1 Admin open decisions:** Confirm (1) whether `ManagerApplication` approval/rejection triggers an active email or in-app notification in Week 1 beyond pull-based checks (`GET /api/v1/manager-applications/me`), and (2) whether `rejectionReason` is mandatory or optional when an `ADMIN` rejects a `ManagerApplication`.
+- **Week 1 Manager Application Review Decisions (Implemented):** `rejectionReason` is mandatory (1–1000 trimmed chars) on `POST /api/v1/admin/manager-applications/:applicationId/reject`, and applicants check approval/rejection status via `GET /api/v1/manager-applications/me` without separate active email dispatch in Version 1.
 
 ---
 

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
 import { createQueryClient } from './lib/queryClient';
 import { ApiServiceError } from './services/api';
+import { clubService } from './services/club.service';
 import { playerService } from './services/player.service';
 import { useAuthStore, type AuthSessionUser } from './store/auth.store';
 import { ACCOUNT_STATUS, USER_ROLE } from './types/auth.types';
@@ -39,6 +40,7 @@ const samplePlayer1: PlayerDiscoveryItem = {
   location: 'Kochi, Kerala',
   experienceYears: 5,
   district: 'Ernakulam',
+  currentClub: null,
   positions: [
     {
       id: 'pp-1',
@@ -108,6 +110,17 @@ describe('TryTrial Module 2 — Player Discovery & Public Profile', () => {
       isAuthenticated: true,
       isRestoringSession: false,
       splashCompleted: true,
+    });
+    vi.spyOn(clubService, 'discoverClubs').mockResolvedValue({
+      items: [],
+      pagination: {
+        page: 1,
+        limit: 50,
+        totalItems: 0,
+        totalPages: 1,
+        hasNextPage: false,
+        hasPreviousPage: false,
+      },
     });
   });
 

@@ -5,6 +5,7 @@ export interface CreatePresignedUploadCommand {
   purpose: UploadPurpose;
   contentType: string;
   fileSize: number;
+  clubId?: string;
 }
 
 export interface CreatePresignedUploadResult {

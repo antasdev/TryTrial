@@ -1,3 +1,4 @@
+import type { ActiveClubMembershipSummary } from "../../domain/entities/user.entity";
 import type { AccountLoginLifecycleSnapshot } from "../../domain/policies/account-lifecycle.policy";
 import { UserRole } from "../../domain/enums/user-role.enum";
 import type { LoginExecutionResult } from "../dto/login.dto";
@@ -11,6 +12,8 @@ export interface SessionIssuableUser extends AccountLoginLifecycleSnapshot {
   role: UserRole;
   userName: string;
   displayName: string;
+  hasPlayerProfile?: boolean;
+  activeClubMembership?: ActiveClubMembershipSummary | null;
 }
 
 export interface IssueLoginSessionDeps {
@@ -96,8 +99,16 @@ export async function issueLoginSession(
         status: user.status,
         userName: user.userName,
         displayName: user.displayName,
-        hasPlayerProfile: false,
-        activeClubMembership: null,
+        hasPlayerProfile: Boolean(user.hasPlayerProfile),
+        activeClubMembership: user.activeClubMembership
+          ? {
+              membershipId: user.activeClubMembership.membershipId,
+              clubId: user.activeClubMembership.clubId,
+              clubName: user.activeClubMembership.clubName,
+              role: user.activeClubMembership.role,
+              joinedAt: user.activeClubMembership.joinedAt.toISOString(),
+            }
+          : null,
       },
     },
     refreshToken: tokens.refreshToken,

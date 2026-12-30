@@ -14,6 +14,16 @@ export const USER_ROLE = {
 
 export type UserRole = (typeof USER_ROLE)[keyof typeof USER_ROLE];
 
+export type ClubMembershipRole = 'MANAGER' | 'PLAYER';
+
+export interface ActiveClubMembershipSummary {
+  membershipId: string;
+  clubId: string;
+  clubName: string;
+  role: ClubMembershipRole;
+  joinedAt: string;
+}
+
 export interface ApiMeta {
   requestId: string;
   timestamp: string;
@@ -116,7 +126,7 @@ export interface LoginUser {
   userName: string;
   displayName: string;
   hasPlayerProfile: boolean;
-  activeClubMembership: null;
+  activeClubMembership: ActiveClubMembershipSummary | null;
 }
 
 /** Exact response data returned by POST /api/v1/auth/login */
@@ -178,7 +188,7 @@ export interface CurrentUserResult {
   emailVerifiedAt: string | null;
   profile: CurrentUserProfile | null;
   hasPlayerProfile: boolean;
-  activeClubMembership: null;
+  activeClubMembership: ActiveClubMembershipSummary | null;
 }
 
 export interface NormalizedApiError {

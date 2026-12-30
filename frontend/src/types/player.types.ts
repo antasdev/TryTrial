@@ -1,4 +1,11 @@
-import type { ApiMeta } from './auth.types';
+import type { ApiMeta, ClubMembershipRole } from './auth.types';
+
+export interface PlayerCurrentClub {
+  clubId: string;
+  clubName: string;
+  role: ClubMembershipRole;
+  joinedAt: string;
+}
 
 export const KERALA_DISTRICTS = [
   'Kasaragod',
@@ -56,7 +63,7 @@ export interface OwnPlayerProfile {
   isDiscoverable: boolean;
   positions: PlayerPosition[];
   skills: PlayerSkill[];
-  currentClub: null;
+  currentClub: PlayerCurrentClub | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -73,6 +80,7 @@ export interface PublicPlayerProfile {
   district: KeralaDistrict | null;
   positions: PlayerPosition[];
   skills: PlayerSkill[];
+  currentClub: PlayerCurrentClub | null;
   isDiscoverable: boolean;
   createdAt: string;
   updatedAt: string;
@@ -89,6 +97,7 @@ export interface PlayerDiscoveryItem {
   district: KeralaDistrict | null;
   positions: PlayerPosition[];
   skills: PlayerSkill[];
+  currentClub: PlayerCurrentClub | null;
 }
 
 /** Exact pagination metadata returned by GET /api/v1/players/discover */
@@ -157,6 +166,7 @@ export interface DiscoverPlayersParams {
   minExperience?: number;
   maxExperience?: number;
   district?: KeralaDistrict | '';
+  clubId?: string;
   page: number;
   limit: number;
 }

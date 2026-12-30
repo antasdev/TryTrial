@@ -11,6 +11,7 @@ import {
   ACCOUNT_STATUS,
   USER_ROLE,
   type AccountStatus,
+  type ActiveClubMembershipSummary,
   type CurrentUserResult,
   type LoginResult,
   type LoginUser,
@@ -38,7 +39,7 @@ export interface AuthSessionUser {
   location: string | null;
   showOnlineStatus: boolean;
   hasPlayerProfile: boolean;
-  activeClubMembership: null;
+  activeClubMembership: ActiveClubMembershipSummary | null;
 }
 
 interface PersistedRegistrationState {

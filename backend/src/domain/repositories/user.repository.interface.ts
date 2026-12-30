@@ -1,4 +1,5 @@
 import type {
+  ActiveClubMembershipSummary,
   UserEntity,
   UserProfileEntity,
 } from "../entities/user.entity";
@@ -12,6 +13,8 @@ export interface CreatePendingUserInput {
   passwordHash: string;
   userName: string;
   displayName: string;
+  hasPlayerProfile?: boolean;
+  activeClubMembership?: ActiveClubMembershipSummary | null;
 }
 
 export interface CreatedPendingUser {
@@ -21,6 +24,8 @@ export interface CreatedPendingUser {
   status: AccountStatus;
   userName: string;
   displayName: string;
+  hasPlayerProfile?: boolean;
+  activeClubMembership?: ActiveClubMembershipSummary | null;
 }
 
 export interface VerificationUserRecord {
@@ -43,6 +48,8 @@ export interface LoginUserRecord {
   erasureCompletedAt: Date | null;
   userName: string;
   displayName: string;
+  hasPlayerProfile?: boolean;
+  activeClubMembership?: ActiveClubMembershipSummary | null;
 }
 
 export interface SessionUserRecord {

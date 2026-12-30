@@ -273,6 +273,7 @@ export function normalizeDiscoverPlayersParams(
     ...(params.district && isValidKeralaDistrict(params.district)
       ? { district: params.district }
       : {}),
+    ...(params.clubId?.trim() ? { clubId: params.clubId.trim().toLowerCase() } : {}),
   };
 }
 
@@ -307,6 +308,9 @@ export function buildDiscoverPlayersQueryObject(
   }
   if (normalized.district) {
     query.district = normalized.district;
+  }
+  if (normalized.clubId) {
+    query.clubId = normalized.clubId;
   }
 
   return query;

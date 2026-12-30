@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { AccountStatus } from "../../src/domain/enums/account-status.enum";
+import { ClubMembershipStatus } from "../../src/domain/enums/club-membership-status.enum";
+import { ClubStatus } from "../../src/domain/enums/club-status.enum";
 import type {
+  PlayerCurrentClubSummary,
   PlayerDiscoverySummaryEntity,
   PlayerPositionEntity,
   PlayerProfileEntity,
@@ -37,6 +40,7 @@ import type {
   RemovePlayerSkillInput,
   UpdateOwnPlayerProfileInput,
 } from "../../src/domain/repositories/player-profile.repository.interface";
+import type { InMemoryClubRepository } from "./in-memory-club.repository";
 import type { InMemoryUserBlockRepository } from "./in-memory-user-block.repository";
 import type { InMemoryUserRepository } from "./in-memory-user.repository";
 
@@ -46,11 +50,38 @@ export class InMemoryPlayerProfileRepository
   private readonly profilesByUserId = new Map<string, PlayerProfileEntity>();
   private readonly positionsCatalog = new Map<string, PositionCatalogItem>();
   private readonly skillsCatalog = new Map<string, SkillCatalogItem>();
+  private clubRepository?: InMemoryClubRepository;
 
   constructor(
     private readonly userRepository?: InMemoryUserRepository,
     private readonly userBlockRepository?: InMemoryUserBlockRepository,
   ) {}
+
+  setClubRepository(clubRepository?: InMemoryClubRepository): void {
+    this.clubRepository = clubRepository;
+  }
+
+  private getCurrentClubForUser(
+    userId: string,
+  ): PlayerCurrentClubSummary | null {
+    if (!this.clubRepository) {
+      return null;
+    }
+    for (const m of this.clubRepository.memberships.values()) {
+      if (m.userId === userId && m.status === ClubMembershipStatus.ACTIVE) {
+        const club = this.clubRepository.clubs.get(m.clubId);
+        if (club && club.status === ClubStatus.ACTIVE) {
+          return {
+            clubId: club.id,
+            clubName: club.name,
+            role: m.role,
+            joinedAt: m.joinedAt,
+          };
+        }
+      }
+    }
+    return null;
+  }
 
   seedPosition(item: PositionCatalogItem): PositionCatalogItem {
     this.positionsCatalog.set(item.id, { ...item });
@@ -78,6 +109,7 @@ export class InMemoryPlayerProfileRepository
       ...profile,
       positions: profile.positions.map((pos) => ({ ...pos })),
       skills: profile.skills.map((skill) => ({ ...skill })),
+      currentClub: this.getCurrentClubForUser(profile.userId),
     };
   }
 
@@ -382,12 +414,24 @@ export class InMemoryPlayerProfileRepository
       input: FindPublicPlayerProfileInput,
     ): Promise<PublicPlayerProfileEntity | null> => {
       const profile = this.profilesByUserId.get(input.targetUserId);
-      if (!profile || !profile.isDiscoverable) {
+      if (!profile) {
         return Promise.resolve(null);
       }
       if (
         !this.isEligibleVisibleUser(input.requesterUserId, input.targetUserId)
       ) {
+        return Promise.resolve(null);
+      }
+
+      const targetClub = this.getCurrentClubForUser(input.targetUserId);
+      const requesterClub = this.getCurrentClubForUser(input.requesterUserId);
+      const isSameClubTeammate =
+        targetClub !== null &&
+        requesterClub !== null &&
+        targetClub.clubId === requesterClub.clubId;
+      const isSelf = input.requesterUserId === input.targetUserId;
+
+      if (!profile.isDiscoverable && !isSelf && !isSameClubTeammate) {
         return Promise.resolve(null);
       }
 
@@ -403,6 +447,7 @@ export class InMemoryPlayerProfileRepository
         district: profile.district,
         positions: profile.positions.map((pos) => ({ ...pos })),
         skills: profile.skills.map((skill) => ({ ...skill })),
+        currentClub: targetClub,
         isDiscoverable: profile.isDiscoverable,
         createdAt: profile.createdAt,
         updatedAt: profile.updatedAt,
@@ -470,6 +515,13 @@ export class InMemoryPlayerProfileRepository
             }
           }
 
+          if (filter.clubId !== undefined) {
+            const currentClub = this.getCurrentClubForUser(profile.userId);
+            if (!currentClub || currentClub.clubId !== filter.clubId) {
+              return false;
+            }
+          }
+
           if (qLower !== undefined) {
             const user = this.userRepository?.getById(profile.userId);
             const userName = user?.profile?.userName.toLowerCase() ?? "";
@@ -504,6 +556,7 @@ export class InMemoryPlayerProfileRepository
           district: profile.district,
           positions: profile.positions.map((pos) => ({ ...pos })),
           skills: profile.skills.map((skill) => ({ ...skill })),
+          currentClub: this.getCurrentClubForUser(profile.userId),
         };
       });
 

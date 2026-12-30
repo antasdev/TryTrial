@@ -3,6 +3,9 @@ import { randomBytes } from "node:crypto";
 import {
   AccountStatus as PrismaAccountStatus,
   AuthProvider as PrismaAuthProvider,
+  ClubMembershipRole as PrismaClubMembershipRole,
+  ClubMembershipStatus as PrismaClubMembershipStatus,
+  ClubStatus as PrismaClubStatus,
   Prisma,
   User as PrismaUserRecord,
   UserRole as PrismaUserRole,
@@ -19,6 +22,7 @@ import {
   ErasureCancellationExpiredException,
   GoogleAuthFailedException,
   GoogleIdentityAlreadyLinkedException,
+  SoleClubManagerAccountLifecycleException,
   UsernameTakenException,
   VerificationTokenInvalidException,
 } from "../../domain/exceptions/domain.exception";
@@ -104,10 +108,50 @@ export class PrismaUserRepository
   async findById(id: string): Promise<UserEntity | null> {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      include: { profile: true },
+      include: {
+        profile: true,
+        playerProfile: { select: { id: true } },
+        clubMemberships: {
+          where: {
+            status: PrismaClubMembershipStatus.ACTIVE,
+            club: { status: PrismaClubStatus.ACTIVE },
+          },
+          take: 1,
+          select: {
+            id: true,
+            clubId: true,
+            role: true,
+            joinedAt: true,
+            club: { select: { name: true } },
+          },
+        },
+      },
     });
 
     return user ? UserPrismaMapper.toEntity(user) : null;
+  }
+
+  private async assertNotSoleActiveClubManager(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<void> {
+    if (!tx.clubMembership || typeof tx.clubMembership.findFirst !== "function") {
+      return;
+    }
+
+    const activeManagerMembership = await tx.clubMembership.findFirst({
+      where: {
+        userId,
+        role: PrismaClubMembershipRole.MANAGER,
+        status: PrismaClubMembershipStatus.ACTIVE,
+        club: { status: PrismaClubStatus.ACTIVE },
+      },
+      select: { id: true },
+    });
+
+    if (activeManagerMembership) {
+      throw new SoleClubManagerAccountLifecycleException();
+    }
   }
 
   async deactivateOwnAccount(
@@ -123,6 +167,8 @@ export class PrismaUserRepository
         erasureScheduledAt: snapshot.erasureScheduledAt,
         erasureCompletedAt: snapshot.erasureCompletedAt,
       });
+
+      await this.assertNotSoleActiveClubManager(tx, userId);
 
       const updated = await tx.user.update({
         where: { id: userId },
@@ -158,6 +204,8 @@ export class PrismaUserRepository
         },
         input.requestedAt.getTime(),
       );
+
+      await this.assertNotSoleActiveClubManager(tx, input.userId);
 
       const updated = await tx.user.update({
         where: { id: input.userId },
@@ -627,6 +675,21 @@ export class PrismaUserRepository
           select: {
             userName: true,
             displayName: true,
+          },
+        },
+        playerProfile: { select: { id: true } },
+        clubMemberships: {
+          where: {
+            status: PrismaClubMembershipStatus.ACTIVE,
+            club: { status: PrismaClubStatus.ACTIVE },
+          },
+          take: 1,
+          select: {
+            id: true,
+            clubId: true,
+            role: true,
+            joinedAt: true,
+            club: { select: { name: true } },
           },
         },
       },

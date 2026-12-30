@@ -280,7 +280,7 @@ describe("Public Player Profile & Player Discovery Endpoints (e2e)", () => {
       district: KeralaDistrict.Ernakulam,
       isDiscoverable: true,
     });
-    expect("currentClub" in body.data).toBe(false);
+    expect(body.data.currentClub).toBeNull();
 
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain("p1-private@example.com");
@@ -387,7 +387,8 @@ describe("Public Player Profile & Player Discovery Endpoints (e2e)", () => {
       { district: "Mumbai" },
       { page: 0 },
       { limit: 51 },
-      { clubId: "550e8400-e29b-41d4-a716-446655440999" },
+      { clubId: "not-a-uuid" },
+      { unknownFilter: "550e8400-e29b-41d4-a716-446655440999" },
     ]) {
       const badRes = await request(app.getHttpServer())
         .get("/api/v1/players/discover")

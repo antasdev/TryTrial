@@ -1,4 +1,12 @@
+import type { ClubMembershipRole } from "../enums/club-membership-role.enum";
 import type { KeralaDistrict } from "../enums/kerala-district.enum";
+
+export interface PlayerCurrentClubSummary {
+  clubId: string;
+  clubName: string;
+  role: ClubMembershipRole;
+  joinedAt: Date;
+}
 
 export interface PositionCatalogItem {
   id: string;
@@ -33,6 +41,7 @@ export interface PlayerProfileEntity {
   isDiscoverable: boolean;
   positions: PlayerPositionEntity[];
   skills: PlayerSkillEntity[];
+  currentClub?: PlayerCurrentClubSummary | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,6 +57,7 @@ export interface PublicPlayerProfileEntity {
   district: KeralaDistrict | null;
   positions: PlayerPositionEntity[];
   skills: PlayerSkillEntity[];
+  currentClub?: PlayerCurrentClubSummary | null;
   isDiscoverable: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -63,4 +73,5 @@ export interface PlayerDiscoverySummaryEntity {
   district: KeralaDistrict | null;
   positions: PlayerPositionEntity[];
   skills: PlayerSkillEntity[];
+  currentClub?: PlayerCurrentClubSummary | null;
 }

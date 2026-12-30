@@ -33,10 +33,26 @@ export interface PutObjectInput {
   metadata?: Record<string, string>;
 }
 
+export interface PresignedGetUrlInput {
+  bucketKind: StorageBucketKind;
+  objectKey: string;
+  expiresInSeconds: number;
+  responseContentDisposition?: string;
+}
+
+export interface PresignedGetUrlResult {
+  downloadUrl: string;
+  expiresInSeconds: number;
+}
+
 export interface IFileStorageService {
   createPresignedPostUpload(
     input: PresignedUploadPolicyInput,
   ): Promise<PresignedPostUploadResult>;
+
+  createPresignedGetUrl(
+    input: PresignedGetUrlInput,
+  ): Promise<PresignedGetUrlResult>;
 
   headObject(
     bucketKind: StorageBucketKind,

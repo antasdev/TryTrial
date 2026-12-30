@@ -75,11 +75,26 @@ export class SharpImageValidator implements IImageValidator {
         );
       }
 
-      // Apply EXIF orientation and re-encode to WebP using the same pipeline, stripping EXIF/XMP/IPTC/ICC metadata.
-      const sanitized = await pipeline
-        .rotate()
-        .webp({ quality: WEBP_OUTPUT_QUALITY })
-        .toBuffer({ resolveWithObject: true });
+      // Apply EXIF orientation and re-encode to the target format using the same pipeline, stripping EXIF/XMP/IPTC/ICC metadata.
+      const encodedPipeline = pipeline.rotate();
+      let outputMimeType: SanitizedImageResult["outputMimeType"] = "image/webp";
+
+      if (constraints.preserveSourceFormat && detectedMime === "image/jpeg") {
+        outputMimeType = "image/jpeg";
+        encodedPipeline.jpeg({ quality: WEBP_OUTPUT_QUALITY });
+      } else if (
+        constraints.preserveSourceFormat &&
+        detectedMime === "image/png"
+      ) {
+        outputMimeType = "image/png";
+        encodedPipeline.png();
+      } else {
+        encodedPipeline.webp({ quality: WEBP_OUTPUT_QUALITY });
+      }
+
+      const sanitized = await encodedPipeline.toBuffer({
+        resolveWithObject: true,
+      });
 
       if (
         sanitized.info.width < 1 ||
@@ -95,7 +110,7 @@ export class SharpImageValidator implements IImageValidator {
 
       return {
         sourceMimeType: detectedMime,
-        outputMimeType: "image/webp",
+        outputMimeType,
         width: sanitized.info.width,
         height: sanitized.info.height,
         bytes: sanitized.data,

@@ -1,6 +1,9 @@
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
-import { UPLOAD_PURPOSES } from "../../../application/uploads/upload-policy";
+import {
+  isClubMediaPurpose,
+  UPLOAD_PURPOSES,
+} from "../../../application/uploads/upload-policy";
 
 export const PresignUploadRequestSchema = z
   .object({
@@ -17,8 +20,24 @@ export const PresignUploadRequestSchema = z
       .number({ error: "File size must be an integer number of bytes." })
       .int("File size must be an integer.")
       .min(1, "File size must be at least 1 byte."),
+    clubId: z
+      .string({ error: "Club ID must be a valid UUID." })
+      .trim()
+      .uuid("Club ID must be a valid UUID.")
+      .transform((value) => value.toLowerCase())
+      .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.clubId !== undefined && !isClubMediaPurpose(data.purpose)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["clubId"],
+        message:
+          "clubId is only supported for CLUB_LOGO and CLUB_COVER_IMAGE uploads.",
+      });
+    }
+  });
 
 export class PresignUploadRequestDto extends createZodDto(
   PresignUploadRequestSchema,

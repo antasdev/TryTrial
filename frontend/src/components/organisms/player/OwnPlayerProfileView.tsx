@@ -1,4 +1,5 @@
 import {
+  Building2,
   Clock,
   Compass,
   MapPin,
@@ -6,6 +7,7 @@ import {
   RefreshCw,
   Shield,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { OwnPlayerProfile } from '../../../types/player.types';
 import { Badge } from '../../atoms/Badge';
 import { Button } from '../../atoms/Button';
@@ -95,7 +97,7 @@ export function OwnPlayerProfileView({
 
       <Divider className="my-5" />
 
-      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-input border border-border-subtle bg-bg-input p-3.5">
           <dt className="flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.1em] uppercase text-text-muted">
             <Clock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -125,6 +127,30 @@ export function OwnPlayerProfileView({
             {profile.isDiscoverable
               ? 'Visible in Player Discovery'
               : 'Hidden from Player Discovery'}
+          </dd>
+        </div>
+
+        <div className="rounded-input border border-border-subtle bg-bg-input p-3.5">
+          <dt className="flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.1em] uppercase text-text-muted">
+            <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Current Club</span>
+          </dt>
+          <dd className="mt-1.5 text-sm font-semibold text-text-primary">
+            {profile.currentClub ? (
+              <Link
+                to={`/clubs/${profile.currentClub.clubId}`}
+                className="text-accent-bright hover:underline"
+              >
+                {profile.currentClub.clubName} ({profile.currentClub.role})
+              </Link>
+            ) : (
+              <Link
+                to="/clubs"
+                className="text-text-secondary hover:text-text-primary"
+              >
+                Free Agent • Browse Clubs
+              </Link>
+            )}
           </dd>
         </div>
       </dl>

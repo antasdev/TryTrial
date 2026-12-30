@@ -68,6 +68,7 @@ export interface DiscoverPlayersCommand {
   minExperience?: number;
   maxExperience?: number;
   district?: KeralaDistrict;
+  clubId?: string;
   page?: number;
   limit?: number;
 }

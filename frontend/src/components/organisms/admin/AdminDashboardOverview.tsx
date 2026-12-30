@@ -154,6 +154,29 @@ export function AdminDashboardOverview({
                 </ButtonLink>
               </div>
             </li>
+
+            <li className="rounded-input border border-border-accent/40 bg-white/[0.03] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text-primary">
+                  Manager Application Review
+                </span>
+                <Badge tone="emerald">Available</Badge>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+                Review club manager applications, inspect uploaded proof
+                documents, and approve or reject with documented reasons.
+              </p>
+              <div className="mt-3">
+                <ButtonLink
+                  to="/admin/manager-applications"
+                  variant="outline"
+                  size="sm"
+                  fullWidth={false}
+                >
+                  Open Manager Applications
+                </ButtonLink>
+              </div>
+            </li>
           </ul>
         </Card>
       </div>

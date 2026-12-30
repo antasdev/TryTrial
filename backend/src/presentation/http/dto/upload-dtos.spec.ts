@@ -14,6 +14,28 @@ describe("Upload and profile image request schemas", () => {
       contentType: "image/webp",
       fileSize: 2048,
     });
+
+    const clubLogo = PresignUploadRequestSchema.parse({
+      purpose: "CLUB_LOGO",
+      contentType: "image/png",
+      fileSize: 1024,
+      clubId: "550E8400-E29B-41D4-A716-446655440000",
+    });
+    expect(clubLogo).toEqual({
+      purpose: "CLUB_LOGO",
+      contentType: "image/png",
+      fileSize: 1024,
+      clubId: "550e8400-e29b-41d4-a716-446655440000",
+    });
+
+    expect(
+      PresignUploadRequestSchema.safeParse({
+        purpose: "MANAGER_PROOF_DOCUMENT",
+        contentType: "application/pdf",
+        fileSize: 2048,
+        clubId: "550e8400-e29b-41d4-a716-446655440000",
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects unknown fields or invalid types on PresignUploadRequestSchema", () => {

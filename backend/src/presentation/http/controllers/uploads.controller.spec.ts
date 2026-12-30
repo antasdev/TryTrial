@@ -80,6 +80,31 @@ describe("UploadsController", () => {
     expect(response.success).toBe(true);
     expect(response.meta.requestId).toBe("req-presign-1");
     expect(response.data.uploadMethod).toBe("POST");
+
+    await controller.createPresignedUpload(
+      {
+        purpose: "CLUB_LOGO",
+        contentType: "image/png",
+        fileSize: 2048,
+        clubId: "club-uuid-1",
+      },
+      {
+        requestId: "req-presign-club",
+        user: {
+          userId: "user-uuid-1",
+          email: "player@example.com",
+          role: UserRole.USER,
+          status: AccountStatus.ACTIVE,
+        },
+      },
+    );
+    expect(createPresignedUploadUseCase.execute).toHaveBeenLastCalledWith({
+      userId: "user-uuid-1",
+      purpose: "CLUB_LOGO",
+      contentType: "image/png",
+      fileSize: 2048,
+      clubId: "club-uuid-1",
+    });
   });
 
   it("throws AccessTokenUnauthorizedException when request.user is absent", async () => {

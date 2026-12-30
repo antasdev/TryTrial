@@ -6,6 +6,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { Inject, Injectable, OnModuleDestroy, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
@@ -14,13 +15,18 @@ import {
 } from "../../application/interfaces/app-logger.interface";
 import {
   IFileStorageService,
+  PresignedGetUrlInput,
+  PresignedGetUrlResult,
   PresignedPostUploadResult,
   PresignedUploadPolicyInput,
   PutObjectInput,
   StorageBucketKind,
   StoredObjectMetadata,
 } from "../../application/interfaces/file-storage-service.interface";
-import { resolvePublicMediaUrl } from "../../application/uploads/upload-policy";
+import {
+  PRESIGNED_GET_MAX_EXPIRES_IN_SECONDS,
+  resolvePublicMediaUrl,
+} from "../../application/uploads/upload-policy";
 import {
   FileValidationFailedException,
   StorageServiceUnavailableException,
@@ -32,6 +38,7 @@ import {
 } from "./storage-config.util";
 
 type PresignedPostGenerator = typeof createPresignedPost;
+type PresignedGetGenerator = typeof getSignedUrl;
 
 @Injectable()
 export class S3FileStorageService
@@ -41,14 +48,17 @@ export class S3FileStorageService
   #cachedClientKey: string | null = null;
   readonly #injectedClient: boolean;
   readonly #presignPostFn: PresignedPostGenerator;
+  readonly #presignGetFn: PresignedGetGenerator;
 
   constructor(
     @Optional() private readonly configService?: ConfigService,
     @Optional() @Inject(APP_LOGGER) private readonly logger?: IAppLogger,
     @Optional() presignPostFn?: PresignedPostGenerator,
     @Optional() preconfiguredClient?: S3Client,
+    @Optional() presignGetFn?: PresignedGetGenerator,
   ) {
     this.#presignPostFn = presignPostFn ?? createPresignedPost;
+    this.#presignGetFn = presignGetFn ?? getSignedUrl;
     this.#injectedClient = Boolean(preconfiguredClient);
     if (preconfiguredClient) {
       this.#client = preconfiguredClient;
@@ -106,6 +116,56 @@ export class S3FileStorageService
       this.#logAndThrowStorageFailure(
         "Failed to create S3 presigned upload policy",
         input.objectKey,
+        error,
+      );
+    }
+  }
+
+  async createPresignedGetUrl(
+    input: PresignedGetUrlInput,
+  ): Promise<PresignedGetUrlResult> {
+    const objectKey = input.objectKey.trim();
+    if (!objectKey || objectKey.includes("..") || objectKey.includes("\\")) {
+      throw new FileValidationFailedException(
+        "Requested object key is invalid.",
+      );
+    }
+
+    if (
+      !Number.isInteger(input.expiresInSeconds) ||
+      input.expiresInSeconds < 1 ||
+      input.expiresInSeconds > PRESIGNED_GET_MAX_EXPIRES_IN_SECONDS
+    ) {
+      throw new FileValidationFailedException(
+        `Presigned download URL expiration must be between 1 and ${PRESIGNED_GET_MAX_EXPIRES_IN_SECONDS} seconds.`,
+      );
+    }
+
+    const config = this.#resolveConfig();
+    const client = this.#getOrCreateClient(config);
+    const bucket = this.#resolveBucket(config, input.bucketKind);
+
+    try {
+      const command = new GetObjectCommand({
+        Bucket: bucket,
+        Key: objectKey,
+        ...(input.responseContentDisposition
+          ? { ResponseContentDisposition: input.responseContentDisposition }
+          : {}),
+      });
+
+      const downloadUrl = await this.#presignGetFn(client, command, {
+        expiresIn: input.expiresInSeconds,
+      });
+
+      return {
+        downloadUrl,
+        expiresInSeconds: input.expiresInSeconds,
+      };
+    } catch (error) {
+      this.#logAndThrowStorageFailure(
+        "Failed to create S3 presigned download URL",
+        objectKey,
         error,
       );
     }
@@ -432,7 +492,7 @@ export class S3FileStorageService
         if (totalBytes > maxBytes) {
           this.#destroyStreamSafely(body);
           throw new FileValidationFailedException(
-            "Uploaded image exceeds the maximum allowed size of 5 MB.",
+            "Uploaded file exceeds the maximum permitted size limit.",
           );
         }
         chunks.push(chunk);
@@ -452,7 +512,7 @@ export class S3FileStorageService
       ).transformToByteArray();
       if (bytes.byteLength > maxBytes) {
         throw new FileValidationFailedException(
-          "Uploaded image exceeds the maximum allowed size of 5 MB.",
+          "Uploaded file exceeds the maximum permitted size limit.",
         );
       }
       return bytes;

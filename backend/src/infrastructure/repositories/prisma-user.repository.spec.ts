@@ -476,6 +476,25 @@ describe("PrismaUserRepository", () => {
             displayName: true,
           },
         },
+        playerProfile: {
+          select: {
+            id: true,
+          },
+        },
+        clubMemberships: {
+          where: {
+            status: "ACTIVE",
+            club: { status: "ACTIVE" },
+          },
+          take: 1,
+          select: {
+            id: true,
+            clubId: true,
+            role: true,
+            joinedAt: true,
+            club: { select: { name: true } },
+          },
+        },
       },
     });
     expect(result).toEqual({
@@ -593,7 +612,24 @@ describe("PrismaUserRepository", () => {
 
     expect(userFindUnique).toHaveBeenCalledWith({
       where: { id: "user-uuid-10" },
-      include: { profile: true },
+      include: {
+        profile: true,
+        playerProfile: { select: { id: true } },
+        clubMemberships: {
+          where: {
+            status: "ACTIVE",
+            club: { status: "ACTIVE" },
+          },
+          take: 1,
+          select: {
+            id: true,
+            clubId: true,
+            role: true,
+            joinedAt: true,
+            club: { select: { name: true } },
+          },
+        },
+      },
     });
     expect(found).toMatchObject({
       id: "user-uuid-10",

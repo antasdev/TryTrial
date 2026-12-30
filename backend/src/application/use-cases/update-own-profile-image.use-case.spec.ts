@@ -59,6 +59,7 @@ describe("UpdateOwnProfileImageUseCase", () => {
 
     fileStorageService = {
       createPresignedPostUpload: jest.fn(),
+      createPresignedGetUrl: jest.fn(),
       headObject: jest.fn().mockResolvedValue({
         contentLength: 1024,
         contentType: "image/jpeg",

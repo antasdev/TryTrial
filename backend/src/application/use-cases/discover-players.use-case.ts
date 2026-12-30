@@ -98,6 +98,9 @@ export class DiscoverPlayersUseCase {
         ...(command.district !== undefined
           ? { district: command.district }
           : {}),
+        ...(command.clubId !== undefined
+          ? { clubId: command.clubId.trim() }
+          : {}),
         page,
         limit,
       });

@@ -44,6 +44,52 @@ enum KeralaDistrict {
   Kollam
   Thiruvananthapuram
 }
+
+enum ManagerApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ClubStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum ClubMembershipRole {
+  MANAGER
+  PLAYER
+}
+
+enum ClubMembershipStatus {
+  ACTIVE
+  LEFT
+  REMOVED
+}
+
+enum ClubInvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  EXPIRED
+}
+
+enum ClubJoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ClubManagerTransferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
   
 model User {
   id                 String        @id @default(uuid()) @db.Uuid
@@ -68,6 +114,17 @@ model User {
   playerProfile          PlayerProfile?
   blockedUsers           UserBlock[]            @relation("UserBlocksInitiated")
   blockedByUsers         UserBlock[]            @relation("UserBlocksReceived")
+  submittedManagerApplications ManagerApplication[] @relation("ManagerApplicationApplicant")
+  reviewedManagerApplications  ManagerApplication[] @relation("ManagerApplicationReviewer")
+  createdClubs                 Club[]               @relation("ClubCreator")
+  clubMemberships              ClubMembership[]     @relation("ClubMembershipUser")
+  removedClubMemberships       ClubMembership[]     @relation("ClubMembershipRemover")
+  receivedClubInvitations      ClubInvitation[]     @relation("ClubInvitationInvitee")
+  sentClubInvitations          ClubInvitation[]     @relation("ClubInvitationInviter")
+  clubJoinRequests             ClubJoinRequest[]    @relation("ClubJoinRequestUser")
+  reviewedClubJoinRequests     ClubJoinRequest[]    @relation("ClubJoinRequestReviewer")
+  outgoingManagerTransfers     ClubManagerTransfer[] @relation("ClubTransferCurrentManager")
+  incomingManagerTransfers     ClubManagerTransfer[] @relation("ClubTransferNewManager")
 
   @@index([status])
   @@index([role, status])
@@ -197,4 +254,144 @@ model UserBlock {
   @@unique([blockerUserId, blockedUserId])
   @@index([blockedUserId])
   @@map("user_blocks")
+}
+
+model ManagerApplication {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  userId                String                   @map("user_id") @db.Uuid
+  reason                String?                  @db.Text
+  proofDocumentUrl      String                   @map("proof_document_url") @db.Text
+  proposedClubName      String                   @map("proposed_club_name") @db.VarChar(150)
+  proposedDescription   String?                  @map("proposed_description") @db.Text
+  proposedLocation      String                   @map("proposed_location") @db.VarChar(150)
+  proposedDistrict      String                   @map("proposed_district") @db.VarChar(100)
+  proposedContactEmail  String?                  @map("proposed_contact_email") @db.VarChar(255)
+  proposedContactPhone  String?                  @map("proposed_contact_phone") @db.VarChar(20)
+  proposedLogoUrl       String?                  @map("proposed_logo_url") @db.Text
+  proposedCoverImageUrl String?                  @map("proposed_cover_image_url") @db.Text
+  status                ManagerApplicationStatus @default(PENDING)
+  reviewedBy            String?                  @map("reviewed_by") @db.Uuid
+  reviewedAt            DateTime?                @map("reviewed_at")
+  rejectionReason       String?                  @map("rejection_reason") @db.Text
+  clubId                String?                  @map("club_id") @db.Uuid
+  createdAt             DateTime                 @default(now()) @map("created_at")
+  updatedAt             DateTime                 @updatedAt @map("updated_at")
+
+  applicant User  @relation("ManagerApplicationApplicant", fields: [userId], references: [id], onDelete: Restrict)
+  reviewer  User? @relation("ManagerApplicationReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  club      Club? @relation("ManagerApplicationCreatedClub", fields: [clubId], references: [id], onDelete: Restrict)
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("manager_applications")
+}
+
+model Club {
+  id            String     @id @default(uuid()) @db.Uuid
+  name          String     @db.VarChar(150)
+  description   String?    @db.Text
+  logoUrl       String?    @map("logo_url") @db.Text
+  coverImageUrl String?    @map("cover_image_url") @db.Text
+  location      String     @db.VarChar(150)
+  district      String     @db.VarChar(100)
+  contactEmail  String?    @map("contact_email") @db.VarChar(255)
+  contactPhone  String?    @map("contact_phone") @db.VarChar(20)
+  createdBy     String     @map("created_by") @db.Uuid
+  status        ClubStatus @default(ACTIVE)
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+
+  creator             User                  @relation("ClubCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  memberships         ClubMembership[]
+  invitations         ClubInvitation[]
+  joinRequests        ClubJoinRequest[]
+  managerTransfers    ClubManagerTransfer[]
+  managerApplications ManagerApplication[]  @relation("ManagerApplicationCreatedClub")
+
+  @@unique([name, district])
+  @@index([district])
+  @@index([status, district])
+  @@index([createdBy])
+  @@map("clubs")
+}
+
+model ClubMembership {
+  id            String               @id @default(uuid()) @db.Uuid
+  clubId        String               @map("club_id") @db.Uuid
+  userId        String               @map("user_id") @db.Uuid
+  role          ClubMembershipRole
+  status        ClubMembershipStatus @default(ACTIVE)
+  joinedAt      DateTime             @default(now()) @map("joined_at")
+  leftAt        DateTime?            @map("left_at")
+  removedBy     String?              @map("removed_by") @db.Uuid
+  removalReason String?              @map("removal_reason") @db.Text
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+
+  club    Club  @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  user    User  @relation("ClubMembershipUser", fields: [userId], references: [id], onDelete: Restrict)
+  remover User? @relation("ClubMembershipRemover", fields: [removedBy], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([clubId, status])
+  @@map("club_memberships")
+}
+
+model ClubInvitation {
+  id            String               @id @default(uuid()) @db.Uuid
+  clubId        String               @map("club_id") @db.Uuid
+  invitedUserId String               @map("invited_user_id") @db.Uuid
+  invitedBy     String               @map("invited_by") @db.Uuid
+  status        ClubInvitationStatus @default(PENDING)
+  expiresAt     DateTime             @map("expires_at")
+  respondedAt   DateTime?            @map("responded_at")
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+
+  club        Club @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  invitedUser User @relation("ClubInvitationInvitee", fields: [invitedUserId], references: [id], onDelete: Restrict)
+  inviter     User @relation("ClubInvitationInviter", fields: [invitedBy], references: [id], onDelete: Restrict)
+
+  @@index([invitedUserId, status])
+  @@index([clubId, status])
+  @@map("club_invitations")
+}
+
+model ClubJoinRequest {
+  id                  String                @id @default(uuid()) @db.Uuid
+  clubId              String                @map("club_id") @db.Uuid
+  userId              String                @map("user_id") @db.Uuid
+  status              ClubJoinRequestStatus @default(PENDING)
+  reviewedBy          String?               @map("reviewed_by") @db.Uuid
+  createdAt           DateTime              @default(now()) @map("created_at")
+  reviewedAt          DateTime?             @map("reviewed_at")
+  eligibleToRequestAt DateTime?             @map("eligible_to_request_at")
+
+  club     Club  @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  user     User  @relation("ClubJoinRequestUser", fields: [userId], references: [id], onDelete: Restrict)
+  reviewer User? @relation("ClubJoinRequestReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+
+  @@index([clubId, status])
+  @@index([userId, status])
+  @@map("club_join_requests")
+}
+
+model ClubManagerTransfer {
+  id               String                    @id @default(uuid()) @db.Uuid
+  clubId           String                    @map("club_id") @db.Uuid
+  currentManagerId String                    @map("current_manager_id") @db.Uuid
+  newManagerId     String                    @map("new_manager_id") @db.Uuid
+  status           ClubManagerTransferStatus @default(PENDING)
+  requestedAt      DateTime                  @default(now()) @map("requested_at")
+  expiresAt        DateTime                  @map("expires_at")
+  respondedAt      DateTime?                 @map("responded_at")
+  completedAt      DateTime?                 @map("completed_at")
+
+  club           Club @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  currentManager User @relation("ClubTransferCurrentManager", fields: [currentManagerId], references: [id], onDelete: Restrict)
+  newManager     User @relation("ClubTransferNewManager", fields: [newManagerId], references: [id], onDelete: Restrict)
+
+  @@index([clubId, status])
+  @@index([newManagerId, status])
+  @@map("club_manager_transfers")
 }

@@ -1,4 +1,4 @@
-import { ArrowUpRight, Clock, MapPin, Star } from 'lucide-react';
+import { ArrowUpRight, Building2, Clock, MapPin, Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { PlayerDiscoveryItem } from '../../../types/player.types';
 import { Avatar } from '../../atoms/Avatar';
@@ -66,6 +66,20 @@ export function PlayerDiscoveryCard({ player }: PlayerDiscoveryCardProps) {
               {formatExperienceLabel(player.experienceYears)}
             </span>
           </div>
+          {player.currentClub ? (
+            <div className="flex min-w-0 items-center gap-1.5 text-text-secondary sm:col-span-2">
+              <Building2
+                className="h-3.5 w-3.5 shrink-0 text-accent-bright"
+                aria-hidden="true"
+              />
+              <Link
+                to={`/clubs/${player.currentClub.clubId}`}
+                className="truncate font-semibold text-text-primary transition-colors hover:text-accent-bright"
+              >
+                {player.currentClub.clubName} ({player.currentClub.role})
+              </Link>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-2">

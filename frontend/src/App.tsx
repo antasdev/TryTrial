@@ -61,6 +61,41 @@ const PublicPlayerProfilePage = lazy(() =>
     default: m.PublicPlayerProfilePage,
   })),
 );
+const DiscoverClubsPage = lazy(() =>
+  import('./pages/DiscoverClubsPage').then((m) => ({
+    default: m.DiscoverClubsPage,
+  })),
+);
+const ManagerApplicationPage = lazy(() =>
+  import('./pages/ManagerApplicationPage').then((m) => ({
+    default: m.ManagerApplicationPage,
+  })),
+);
+const CreateClubPage = lazy(() =>
+  import('./pages/CreateClubPage').then((m) => ({
+    default: m.CreateClubPage,
+  })),
+);
+const MyClubWorkspacePage = lazy(() =>
+  import('./pages/MyClubWorkspacePage').then((m) => ({
+    default: m.MyClubWorkspacePage,
+  })),
+);
+const ClubDetailPage = lazy(() =>
+  import('./pages/ClubDetailPage').then((m) => ({
+    default: m.ClubDetailPage,
+  })),
+);
+const ManageClubPage = lazy(() =>
+  import('./pages/ManageClubPage').then((m) => ({
+    default: m.ManageClubPage,
+  })),
+);
+const AdminManagerApplicationsPage = lazy(() =>
+  import('./pages/AdminManagerApplicationsPage').then((m) => ({
+    default: m.AdminManagerApplicationsPage,
+  })),
+);
 
 function SessionRestoreScreen() {
   return (
@@ -253,6 +288,54 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/clubs"
+        element={
+          <ProtectedRoute>
+            <DiscoverClubsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/clubs/apply"
+        element={
+          <ProtectedRoute>
+            <ManagerApplicationPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/clubs/create"
+        element={
+          <ProtectedRoute>
+            <CreateClubPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/clubs/my"
+        element={
+          <ProtectedRoute>
+            <MyClubWorkspacePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/clubs/:clubId/manage"
+        element={
+          <ProtectedRoute>
+            <ManageClubPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/clubs/:clubId"
+        element={
+          <ProtectedRoute>
+            <ClubDetailPage />
+          </ProtectedRoute>
+        }
+      />
       <Route path="/admin/login" element={<AdminLoginPage />} />
       <Route
         path="/admin"
@@ -267,6 +350,14 @@ export function AppRoutes() {
         element={
           <AdminRoute>
             <AdminUsersPage />
+          </AdminRoute>
+        }
+      />
+      <Route
+        path="/admin/manager-applications"
+        element={
+          <AdminRoute>
+            <AdminManagerApplicationsPage />
           </AdminRoute>
         }
       />

@@ -17,6 +17,9 @@ export interface PlayerDiscoveryFiltersProps {
   onSearchChange: (value: string) => void;
   district: KeralaDistrict | '';
   onDistrictChange: (district: KeralaDistrict | '') => void;
+  clubId?: string;
+  onClubIdChange?: (clubId: string) => void;
+  clubsOptions?: Array<{ id: string; name: string; district: KeralaDistrict }>;
   minExperienceInput: string;
   onMinExperienceChange: (value: string) => void;
   maxExperienceInput: string;
@@ -41,6 +44,9 @@ export function PlayerDiscoveryFilters({
   onSearchChange,
   district,
   onDistrictChange,
+  clubId = '',
+  onClubIdChange,
+  clubsOptions = [],
   minExperienceInput,
   onMinExperienceChange,
   maxExperienceInput,
@@ -85,9 +91,9 @@ export function PlayerDiscoveryFilters({
         ) : null}
       </div>
 
-      {/* Primary search + district + experience */}
+      {/* Primary search + district + club + experience */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-        <div className="space-y-1.5 md:col-span-5">
+        <div className="space-y-1.5 md:col-span-4">
           <Label htmlFor="discover-players-search">
             Search Name or Username
           </Label>
@@ -116,7 +122,7 @@ export function PlayerDiscoveryFilters({
           />
         </div>
 
-        <div className="space-y-1.5 md:col-span-3">
+        <div className="space-y-1.5 md:col-span-2">
           <Label htmlFor="discover-players-district">Kerala District</Label>
           <select
             id="discover-players-district"
@@ -134,6 +140,25 @@ export function PlayerDiscoveryFilters({
             ))}
           </select>
         </div>
+
+        {onClubIdChange ? (
+          <div className="space-y-1.5 md:col-span-2">
+            <Label htmlFor="discover-players-club">Club</Label>
+            <select
+              id="discover-players-club"
+              value={clubId}
+              onChange={(event) => onClubIdChange(event.target.value)}
+              className={SELECT_CLASSES}
+            >
+              <option value="">All Clubs</option>
+              {clubsOptions.map((club) => (
+                <option key={club.id} value={club.id}>
+                  {club.name} ({club.district})
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
 
         <div className="space-y-1.5 md:col-span-2">
           <Label

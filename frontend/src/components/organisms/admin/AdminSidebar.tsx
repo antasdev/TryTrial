@@ -1,4 +1,4 @@
-import { LayoutDashboard, ShieldCheck, Users } from 'lucide-react';
+import { FileCheck2, LayoutDashboard, ShieldCheck, Users } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import type { AuthSessionUser } from '../../../store/auth.store';
 import { Badge } from '../../atoms/Badge';
@@ -40,6 +40,16 @@ export function AdminSidebar({ currentUser }: AdminSidebarProps) {
                 aria-hidden="true"
               />
               <span>User Management</span>
+            </span>
+          </NavLink>
+
+          <NavLink to="/admin/manager-applications" className={sidebarLinkClass}>
+            <span className="flex items-center gap-2.5">
+              <FileCheck2
+                className="h-4 w-4 text-accent-bright"
+                aria-hidden="true"
+              />
+              <span>Manager Applications</span>
             </span>
           </NavLink>
         </nav>

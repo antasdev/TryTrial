@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Compass, User } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { ButtonLink } from '../components/molecules/ButtonLink';
 import { PlatformFooter } from '../components/organisms/layout/PlatformFooter';
 import { PlayerDiscoveryFilters } from '../components/organisms/player/PlayerDiscoveryFilters';
 import { PlayerDiscoveryGrid } from '../components/organisms/player/PlayerDiscoveryGrid';
 import { AuthenticatedPageTemplate } from '../components/templates/AuthenticatedPageTemplate';
+import { useDiscoverClubs } from '../hooks/useClubs';
 import {
   DEFAULT_DISCOVER_PLAYERS_PARAMS,
   useDiscoverPlayersQuery,
@@ -26,15 +28,24 @@ import type {
 const SEARCH_DEBOUNCE_MS = 300;
 
 export function DiscoverPlayersPage() {
+  const [searchParams] = useSearchParams();
+  const initialClubId = searchParams.get('clubId')?.trim() || undefined;
   const [searchInput, setSearchInput] = useState('');
   const [minExperienceInput, setMinExperienceInput] = useState('');
   const [maxExperienceInput, setMaxExperienceInput] = useState('');
-  const [queryParams, setQueryParams] = useState<DiscoverPlayersParams>(
-    DEFAULT_DISCOVER_PLAYERS_PARAMS,
-  );
+  const [queryParams, setQueryParams] = useState<DiscoverPlayersParams>({
+    ...DEFAULT_DISCOVER_PLAYERS_PARAMS,
+    clubId: initialClubId,
+  });
 
   const positionsQuery = usePositionsCatalogQuery();
   const skillsQuery = useSkillsCatalogQuery();
+  const clubsQuery = useDiscoverClubs({
+    page: 1,
+    limit: 50,
+    sortBy: 'name',
+    sortOrder: 'asc',
+  });
 
   const experienceValidation = validateDiscoveryExperienceFilter(
     minExperienceInput,
@@ -115,6 +126,14 @@ export function DiscoverPlayersPage() {
     }));
   }, []);
 
+  const handleClubIdChange = useCallback((clubId: string) => {
+    setQueryParams((prev) => ({
+      ...prev,
+      page: PLAYER_DEFAULT_PAGE,
+      clubId: clubId.trim() || undefined,
+    }));
+  }, []);
+
   const handleTogglePosition = useCallback((positionId: string) => {
     setQueryParams((prev) => {
       const current = prev.positions ?? [];
@@ -176,6 +195,7 @@ export function DiscoverPlayersPage() {
     searchInput.trim() ||
       queryParams.q ||
       queryParams.district ||
+      queryParams.clubId ||
       minExperienceInput.trim() ||
       maxExperienceInput.trim() ||
       (queryParams.positions && queryParams.positions.length > 0) ||
@@ -216,6 +236,9 @@ export function DiscoverPlayersPage() {
           onSearchChange={setSearchInput}
           district={queryParams.district ?? ''}
           onDistrictChange={handleDistrictChange}
+          clubId={queryParams.clubId ?? ''}
+          onClubIdChange={handleClubIdChange}
+          clubsOptions={clubsQuery.data?.items ?? []}
           minExperienceInput={minExperienceInput}
           onMinExperienceChange={handleMinExperienceChange}
           maxExperienceInput={maxExperienceInput}

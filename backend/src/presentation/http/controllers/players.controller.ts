@@ -168,6 +168,7 @@ export class PlayersController {
       minExperience: query.minExperience,
       maxExperience: query.maxExperience,
       district: query.district,
+      clubId: query.clubId,
       page: query.page,
       limit: query.limit,
     });

@@ -306,6 +306,8 @@ describe("PrismaUserRepository (Real PostgreSQL Integration)", () => {
         erasureCompletedAt: null,
         userName,
         displayName: "Projection Player",
+        hasPlayerProfile: false,
+        activeClubMembership: null,
       });
 
       await expect(
@@ -364,6 +366,8 @@ describe("PrismaUserRepository (Real PostgreSQL Integration)", () => {
         erasureCompletedAt: null,
         userName: googleUserName,
         displayName: "Google Player",
+        hasPlayerProfile: false,
+        activeClubMembership: null,
       });
 
       // Missing records return null

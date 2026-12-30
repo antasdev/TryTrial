@@ -237,4 +237,39 @@ describe("SharpImageValidator", () => {
       }),
     ).rejects.toBeInstanceOf(FileValidationFailedException);
   });
+
+  it("preserves sanitized JPEG/PNG output formats when preserveSourceFormat is enabled", async () => {
+    const jpegWithExif = await sharp({
+      create: {
+        width: 24,
+        height: 24,
+        channels: 3,
+        background: { r: 200, g: 50, b: 10 },
+      },
+    })
+      .jpeg()
+      .withMetadata({
+        exif: {
+          IFD0: { Copyright: "EXIF Should Be Stripped" },
+        },
+      })
+      .toBuffer();
+
+    const sanitized = await validator.validateAndSanitizeProfileImage(
+      jpegWithExif,
+      {
+        ...defaultConstraints,
+        preserveSourceFormat: true,
+      },
+    );
+
+    expect(sanitized.sourceMimeType).toBe("image/jpeg");
+    expect(sanitized.outputMimeType).toBe("image/jpeg");
+    const meta = await sharp(Buffer.from(sanitized.bytes)).metadata();
+    expect(meta.format).toBe("jpeg");
+    expect(meta.exif).toBeUndefined();
+    expect(Buffer.from(sanitized.bytes).toString("latin1")).not.toContain(
+      "EXIF Should Be Stripped",
+    );
+  });
 });

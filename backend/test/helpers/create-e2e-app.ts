@@ -27,15 +27,32 @@ import {
 } from "../../src/application/interfaces/verification-store.interface";
 import { ACCOUNT_LIFECYCLE_REPOSITORY } from "../../src/domain/repositories/account-lifecycle.repository.interface";
 import { ADMIN_USER_REPOSITORY } from "../../src/domain/repositories/admin-user.repository.interface";
+import { CLUB_INVITATION_REPOSITORY } from "../../src/domain/repositories/club-invitation.repository.interface";
+import { CLUB_JOIN_REQUEST_REPOSITORY } from "../../src/domain/repositories/club-join-request.repository.interface";
+import { CLUB_MANAGER_TRANSFER_REPOSITORY } from "../../src/domain/repositories/club-manager-transfer.repository.interface";
+import { CLUB_MEMBERSHIP_REPOSITORY } from "../../src/domain/repositories/club-membership.repository.interface";
+import { CLUB_REPOSITORY } from "../../src/domain/repositories/club.repository.interface";
 import { PLAYER_PROFILE_REPOSITORY } from "../../src/domain/repositories/player-profile.repository.interface";
+import { MANAGER_APPLICATION_REPOSITORY } from "../../src/domain/repositories/manager-application.repository.interface";
+import { UPLOAD_AUTHORIZATION_REPOSITORY } from "../../src/domain/repositories/upload-authorization.repository.interface";
 import { USER_BLOCK_REPOSITORY } from "../../src/domain/repositories/user-block.repository.interface";
 import { USER_REPOSITORY } from "../../src/domain/repositories/user.repository.interface";
 import { FakeEmailSender } from "../fakes/fake-email.sender";
 import { FakeFileStorageService } from "../fakes/fake-file-storage.service";
 import { InMemoryAuthSessionStore } from "../fakes/in-memory-auth-session.store";
+import {
+  InMemoryClubInvitationRepository,
+  InMemoryClubJoinRequestRepository,
+  InMemoryClubLifecycleStore,
+  InMemoryClubManagerTransferRepository,
+  InMemoryClubMembershipRepository,
+} from "../fakes/in-memory-club-lifecycle.repositories";
+import { InMemoryClubRepository } from "../fakes/in-memory-club.repository";
 import { InMemoryErasureActionTokenStore } from "../fakes/in-memory-erasure-action-token.store";
+import { InMemoryManagerApplicationRepository } from "../fakes/in-memory-manager-application.repository";
 import { InMemoryPasswordResetStore } from "../fakes/in-memory-password-reset.store";
 import { InMemoryPlayerProfileRepository } from "../fakes/in-memory-player-profile.repository";
+import { InMemoryUploadAuthorizationRepository } from "../fakes/in-memory-upload-authorization.repository";
 import { InMemoryUploadTokenStore } from "../fakes/in-memory-upload-token.store";
 import { InMemoryUserBlockRepository } from "../fakes/in-memory-user-block.repository";
 import { InMemoryUserRepository } from "../fakes/in-memory-user.repository";
@@ -74,6 +91,10 @@ export interface CreateE2eAppOptions {
   emailSender?: FakeEmailSender;
   fileStorageService?: FakeFileStorageService;
   uploadTokenStore?: InMemoryUploadTokenStore;
+  uploadAuthorizationRepository?: InMemoryUploadAuthorizationRepository;
+  managerApplicationRepository?: InMemoryManagerApplicationRepository;
+  clubRepository?: InMemoryClubRepository;
+  clubLifecycleStore?: InMemoryClubLifecycleStore;
   erasureActionTokenStore?: InMemoryErasureActionTokenStore;
   configureBuilder?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
 }
@@ -90,6 +111,14 @@ export interface E2eAppContext {
   emailSender: FakeEmailSender;
   fileStorageService: FakeFileStorageService;
   uploadTokenStore: InMemoryUploadTokenStore;
+  uploadAuthorizationRepository: InMemoryUploadAuthorizationRepository;
+  managerApplicationRepository: InMemoryManagerApplicationRepository;
+  clubRepository: InMemoryClubRepository;
+  clubLifecycleStore: InMemoryClubLifecycleStore;
+  clubInvitationRepository: InMemoryClubInvitationRepository;
+  clubJoinRequestRepository: InMemoryClubJoinRequestRepository;
+  clubMembershipRepository: InMemoryClubMembershipRepository;
+  clubManagerTransferRepository: InMemoryClubManagerTransferRepository;
   erasureActionTokenStore: InMemoryErasureActionTokenStore;
   configValues: Record<string, string | undefined>;
 }
@@ -115,6 +144,45 @@ export async function createE2eApp(
     options.fileStorageService ?? new FakeFileStorageService();
   const uploadTokenStore =
     options.uploadTokenStore ?? new InMemoryUploadTokenStore();
+  const uploadAuthorizationRepository =
+    options.uploadAuthorizationRepository ??
+    new InMemoryUploadAuthorizationRepository(userRepository);
+  const managerApplicationRepository =
+    options.managerApplicationRepository ??
+    new InMemoryManagerApplicationRepository(
+      userRepository,
+      uploadAuthorizationRepository,
+    );
+  const clubRepository =
+    options.clubRepository ??
+    new InMemoryClubRepository(
+      userRepository,
+      managerApplicationRepository,
+      uploadAuthorizationRepository,
+    );
+  userRepository.attachIntegrationRepos(
+    playerProfileRepository,
+    clubRepository,
+  );
+  playerProfileRepository.setClubRepository(clubRepository);
+  const clubLifecycleStore =
+    options.clubLifecycleStore ??
+    new InMemoryClubLifecycleStore(
+      clubRepository,
+      userBlockRepository,
+      playerProfileRepository,
+    );
+  const clubInvitationRepository = new InMemoryClubInvitationRepository(
+    clubLifecycleStore,
+  );
+  const clubJoinRequestRepository = new InMemoryClubJoinRequestRepository(
+    clubLifecycleStore,
+  );
+  const clubMembershipRepository = new InMemoryClubMembershipRepository(
+    clubLifecycleStore,
+  );
+  const clubManagerTransferRepository =
+    new InMemoryClubManagerTransferRepository(clubLifecycleStore);
   const erasureActionTokenStore =
     options.erasureActionTokenStore ?? new InMemoryErasureActionTokenStore();
 
@@ -155,6 +223,20 @@ export async function createE2eApp(
     .useValue(fileStorageService)
     .overrideProvider(UPLOAD_TOKEN_STORE)
     .useValue(uploadTokenStore)
+    .overrideProvider(UPLOAD_AUTHORIZATION_REPOSITORY)
+    .useValue(uploadAuthorizationRepository)
+    .overrideProvider(MANAGER_APPLICATION_REPOSITORY)
+    .useValue(managerApplicationRepository)
+    .overrideProvider(CLUB_REPOSITORY)
+    .useValue(clubRepository)
+    .overrideProvider(CLUB_INVITATION_REPOSITORY)
+    .useValue(clubInvitationRepository)
+    .overrideProvider(CLUB_JOIN_REQUEST_REPOSITORY)
+    .useValue(clubJoinRequestRepository)
+    .overrideProvider(CLUB_MEMBERSHIP_REPOSITORY)
+    .useValue(clubMembershipRepository)
+    .overrideProvider(CLUB_MANAGER_TRANSFER_REPOSITORY)
+    .useValue(clubManagerTransferRepository)
     .overrideProvider(ERASURE_ACTION_TOKEN_STORE)
     .useValue(erasureActionTokenStore);
 
@@ -179,6 +261,14 @@ export async function createE2eApp(
     emailSender,
     fileStorageService,
     uploadTokenStore,
+    uploadAuthorizationRepository,
+    managerApplicationRepository,
+    clubRepository,
+    clubLifecycleStore,
+    clubInvitationRepository,
+    clubJoinRequestRepository,
+    clubMembershipRepository,
+    clubManagerTransferRepository,
     erasureActionTokenStore,
     configValues,
   };

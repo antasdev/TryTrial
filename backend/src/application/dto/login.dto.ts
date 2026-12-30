@@ -1,5 +1,14 @@
 import { AccountStatus } from "../../domain/enums/account-status.enum";
+import { ClubMembershipRole } from "../../domain/enums/club-membership-role.enum";
 import { UserRole } from "../../domain/enums/user-role.enum";
+
+export interface ActiveClubMembershipPublicView {
+  membershipId: string;
+  clubId: string;
+  clubName: string;
+  role: ClubMembershipRole;
+  joinedAt: string;
+}
 
 export interface LoginCommand {
   email: string;
@@ -14,7 +23,7 @@ export interface LoginPublicUser {
   userName: string;
   displayName: string;
   hasPlayerProfile: boolean;
-  activeClubMembership: null;
+  activeClubMembership: ActiveClubMembershipPublicView | null;
 }
 
 export interface LoginPublicResult {

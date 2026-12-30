@@ -1,6 +1,5 @@
 import {
   FileValidationFailedException,
-  UploadAuthorizationException,
   UserProfileNotFoundException,
 } from "../../domain/exceptions/domain.exception";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
@@ -9,13 +8,14 @@ import type {
   UpdateOwnProfileImageResult,
 } from "../dto/update-own-profile-image.dto";
 import type { IAppLogger } from "../interfaces/app-logger.interface";
-import type {
-  IFileStorageService,
-  StorageBucketKind,
-} from "../interfaces/file-storage-service.interface";
+import type { IFileStorageService } from "../interfaces/file-storage-service.interface";
 import type { IImageValidator } from "../interfaces/image-validator.interface";
 import type { IUploadTokenService } from "../interfaces/upload-token-service.interface";
 import type { IUploadTokenStore } from "../interfaces/upload-token-store.interface";
+import {
+  cleanupObjectSafely,
+  consumeAndReadValidatedStagingObject,
+} from "../uploads/staged-media.helper";
 import {
   buildFinalProfileImageObjectKey,
   isUserOwnedProfileImageKey,
@@ -44,111 +44,23 @@ export class UpdateOwnProfileImageUseCase {
   async execute(
     command: UpdateOwnProfileImageCommand,
   ): Promise<UpdateOwnProfileImageResult> {
-    const stagingKey = command.objectKey.trim();
-    const uploadToken = command.uploadToken.trim();
-
-    if (!isUserOwnedStagingProfileImageKey(command.userId, stagingKey)) {
-      throw new UploadAuthorizationException(
-        "Upload object key is invalid or does not belong to the authenticated user.",
+    const { stagingKey, claims, effectiveMaxBytes, bytes } =
+      await consumeAndReadValidatedStagingObject(
+        {
+          userId: command.userId,
+          purpose: "USER_PROFILE_IMAGE",
+          objectKey: command.objectKey,
+          uploadToken: command.uploadToken,
+          policyMaxBytes: PROFILE_IMAGE_MAX_BYTES,
+          isValidStagingKey: isUserOwnedStagingProfileImageKey,
+        },
+        {
+          fileStorageService: this.fileStorageService,
+          uploadTokenService: this.uploadTokenService,
+          uploadTokenStore: this.uploadTokenStore,
+          logger: this.logger,
+        },
       );
-    }
-
-    const claims = this.uploadTokenService.verify(uploadToken);
-    if (
-      !claims ||
-      claims.userId !== command.userId ||
-      claims.purpose !== "USER_PROFILE_IMAGE" ||
-      claims.objectKey !== stagingKey
-    ) {
-      throw new UploadAuthorizationException(
-        "Upload token is invalid, expired, or does not match the submitted staging key.",
-      );
-    }
-
-    const remainingTtlSeconds = Math.max(
-      1,
-      claims.expiresAtEpochSeconds - Math.floor(Date.now() / 1000),
-    );
-    const consumedOnce = await this.uploadTokenStore.consumeOnce({
-      jti: claims.jti,
-      userId: command.userId,
-      expiresInSeconds: remainingTtlSeconds,
-    });
-    if (!consumedOnce) {
-      throw new UploadAuthorizationException(
-        "Upload token has already been used.",
-      );
-    }
-
-    const effectiveMaxBytes = Math.min(
-      PROFILE_IMAGE_MAX_BYTES,
-      claims.maxFileSizeBytes,
-    );
-    if (!Number.isFinite(effectiveMaxBytes) || effectiveMaxBytes < 1) {
-      throw new FileValidationFailedException(
-        "Uploaded image size policy is invalid.",
-      );
-    }
-
-    const head = await this.fileStorageService.headObject(
-      "private",
-      stagingKey,
-    );
-    if (!head) {
-      throw new FileValidationFailedException(
-        "Uploaded image object was not found in staging storage.",
-      );
-    }
-
-    if (
-      head.metadata["owner-id"] !== command.userId ||
-      head.metadata["purpose"] !== "USER_PROFILE_IMAGE"
-    ) {
-      throw new UploadAuthorizationException(
-        "Uploaded object metadata does not match the authenticated user.",
-      );
-    }
-
-    if (
-      !Number.isFinite(head.contentLength) ||
-      head.contentLength < 1 ||
-      head.contentLength > effectiveMaxBytes
-    ) {
-      await this.#cleanupObjectSafely(
-        "private",
-        stagingKey,
-        command.userId,
-        "invalid-uploaded-object-size",
-      );
-      throw new FileValidationFailedException(
-        "Uploaded image size exceeds the permitted upload limit.",
-      );
-    }
-
-    let bytes: Uint8Array | null;
-    try {
-      bytes = await this.fileStorageService.readObjectBytes(
-        "private",
-        stagingKey,
-        effectiveMaxBytes,
-      );
-    } catch (error) {
-      if (error instanceof FileValidationFailedException) {
-        await this.#cleanupObjectSafely(
-          "private",
-          stagingKey,
-          command.userId,
-          "oversized-uploaded-stream",
-        );
-      }
-      throw error;
-    }
-
-    if (!bytes) {
-      throw new FileValidationFailedException(
-        "Uploaded image object could not be read from staging storage.",
-      );
-    }
 
     let sanitized;
     try {
@@ -169,7 +81,9 @@ export class UpdateOwnProfileImageUseCase {
         );
       }
     } catch (error) {
-      await this.#cleanupObjectSafely(
+      await cleanupObjectSafely(
+        this.fileStorageService,
+        this.logger,
         "private",
         stagingKey,
         command.userId,
@@ -197,7 +111,9 @@ export class UpdateOwnProfileImageUseCase {
         },
       });
     } catch (error) {
-      await this.#cleanupObjectSafely(
+      await cleanupObjectSafely(
+        this.fileStorageService,
+        this.logger,
         "private",
         stagingKey,
         command.userId,
@@ -213,13 +129,17 @@ export class UpdateOwnProfileImageUseCase {
         finalKey,
       );
     } catch (error) {
-      await this.#cleanupObjectSafely(
+      await cleanupObjectSafely(
+        this.fileStorageService,
+        this.logger,
         "public",
         finalKey,
         command.userId,
         "rollback-after-db-error",
       );
-      await this.#cleanupObjectSafely(
+      await cleanupObjectSafely(
+        this.fileStorageService,
+        this.logger,
         "private",
         stagingKey,
         command.userId,
@@ -229,13 +149,17 @@ export class UpdateOwnProfileImageUseCase {
     }
 
     if (!persisted) {
-      await this.#cleanupObjectSafely(
+      await cleanupObjectSafely(
+        this.fileStorageService,
+        this.logger,
         "public",
         finalKey,
         command.userId,
         "rollback-missing-profile",
       );
-      await this.#cleanupObjectSafely(
+      await cleanupObjectSafely(
+        this.fileStorageService,
+        this.logger,
         "private",
         stagingKey,
         command.userId,
@@ -244,7 +168,9 @@ export class UpdateOwnProfileImageUseCase {
       throw new UserProfileNotFoundException();
     }
 
-    await this.#cleanupObjectSafely(
+    await cleanupObjectSafely(
+      this.fileStorageService,
+      this.logger,
       "private",
       stagingKey,
       command.userId,
@@ -257,7 +183,9 @@ export class UpdateOwnProfileImageUseCase {
       previousImage !== finalKey &&
       isUserOwnedProfileImageKey(command.userId, previousImage)
     ) {
-      await this.#cleanupObjectSafely(
+      await cleanupObjectSafely(
+        this.fileStorageService,
+        this.logger,
         "public",
         previousImage,
         command.userId,
@@ -277,24 +205,5 @@ export class UpdateOwnProfileImageUseCase {
       profileImageKey: storedKey,
       profileImageUrl,
     };
-  }
-
-  async #cleanupObjectSafely(
-    bucketKind: StorageBucketKind,
-    objectKey: string,
-    userId: string,
-    reason: string,
-  ): Promise<void> {
-    try {
-      await this.fileStorageService.deleteObject(bucketKind, objectKey);
-    } catch (error) {
-      this.logger.warn("Best-effort object storage cleanup failed", {
-        userId,
-        bucketKind,
-        objectKey,
-        reason,
-        errorName: error instanceof Error ? error.name : "UnknownError",
-      });
-    }
   }
 }

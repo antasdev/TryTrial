@@ -3,6 +3,7 @@ import {
   UploadAuthorizationException,
   UserProfileNotFoundException,
 } from "../../domain/exceptions/domain.exception";
+import type { IUploadAuthorizationRepository } from "../../domain/repositories/upload-authorization.repository.interface";
 import type { IUserRepository } from "../../domain/repositories/user.repository.interface";
 import type {
   CreatePresignedUploadCommand,
@@ -12,10 +13,13 @@ import type { IAppLogger } from "../interfaces/app-logger.interface";
 import type { IFileStorageService } from "../interfaces/file-storage-service.interface";
 import type { IUploadTokenService } from "../interfaces/upload-token-service.interface";
 import {
-  buildStagingProfileImageObjectKey,
-  isSupportedProfileImageMimeType,
+  buildStagingObjectKey,
+  type ImageUploadMimeType,
+  isClubMediaPurpose,
+  type ManagerProofMimeType,
   PRESIGN_EXPIRES_IN_SECONDS,
-  PROFILE_IMAGE_MAX_BYTES,
+  UPLOAD_PURPOSE_POLICIES,
+  UPLOAD_PURPOSES,
 } from "../uploads/upload-policy";
 
 export class CreatePresignedUploadUseCase {
@@ -24,6 +28,7 @@ export class CreatePresignedUploadUseCase {
       IUserRepository,
       "findOwnProfileByUserId"
     >,
+    private readonly uploadAuthorizationRepository: IUploadAuthorizationRepository,
     private readonly fileStorageService: IFileStorageService,
     private readonly uploadTokenService: IUploadTokenService,
     private readonly logger: IAppLogger,
@@ -32,52 +37,59 @@ export class CreatePresignedUploadUseCase {
   async execute(
     command: CreatePresignedUploadCommand,
   ): Promise<CreatePresignedUploadResult> {
-    if (command.purpose !== "USER_PROFILE_IMAGE") {
+    if (!(UPLOAD_PURPOSES as readonly string[]).includes(command.purpose)) {
       throw new UploadAuthorizationException(
         "Requested upload purpose is not permitted.",
       );
     }
 
-    if (!isSupportedProfileImageMimeType(command.contentType)) {
+    const policy = UPLOAD_PURPOSE_POLICIES[command.purpose];
+
+    if (!policy.allowedMimeTypes.includes(command.contentType)) {
       throw new FileValidationFailedException(
-        "Unsupported image content type. Allowed types: image/jpeg, image/png, image/webp.",
+        `Unsupported content type for ${command.purpose}. Allowed types: ${policy.allowedMimeTypes.join(", ")}.`,
       );
     }
 
     if (
       !Number.isInteger(command.fileSize) ||
       command.fileSize < 1 ||
-      command.fileSize > PROFILE_IMAGE_MAX_BYTES
+      command.fileSize > policy.maxFileSizeBytes
     ) {
       throw new FileValidationFailedException(
-        "File size must be between 1 byte and 5 MB.",
+        `File size must be between 1 byte and ${policy.maxSizeLabel}.`,
       );
     }
 
-    const existingProfile = await this.userRepository.findOwnProfileByUserId(
-      command.userId,
-    );
-    if (!existingProfile) {
-      throw new UserProfileNotFoundException();
+    if (command.clubId !== undefined && !isClubMediaPurpose(command.purpose)) {
+      throw new UploadAuthorizationException(
+        "clubId is only permitted for club media uploads.",
+      );
     }
 
+    await this.#assertAuthorized(command);
+
     const stagingObjectId = this.uploadTokenService.generateObjectId();
-    const stagingKey = buildStagingProfileImageObjectKey(
+    const stagingKey = buildStagingObjectKey(
       command.userId,
+      command.purpose,
       stagingObjectId,
-      command.contentType,
+      command.contentType as ImageUploadMimeType | ManagerProofMimeType,
     );
+
+    const metadata: Record<string, string> = {
+      "owner-id": command.userId,
+      purpose: command.purpose,
+      ...(command.clubId !== undefined ? { "club-id": command.clubId } : {}),
+    };
 
     const presigned = await this.fileStorageService.createPresignedPostUpload({
       bucketKind: "private",
       objectKey: stagingKey,
       contentType: command.contentType,
-      maxFileSizeBytes: PROFILE_IMAGE_MAX_BYTES,
+      maxFileSizeBytes: policy.maxFileSizeBytes,
       expiresInSeconds: PRESIGN_EXPIRES_IN_SECONDS,
-      metadata: {
-        "owner-id": command.userId,
-        purpose: command.purpose,
-      },
+      metadata,
     });
 
     const uploadToken = this.uploadTokenService.sign({
@@ -85,8 +97,9 @@ export class CreatePresignedUploadUseCase {
       purpose: command.purpose,
       objectKey: stagingKey,
       contentType: command.contentType,
-      maxFileSizeBytes: PROFILE_IMAGE_MAX_BYTES,
+      maxFileSizeBytes: policy.maxFileSizeBytes,
       expiresInSeconds: PRESIGN_EXPIRES_IN_SECONDS,
+      ...(command.clubId !== undefined ? { clubId: command.clubId } : {}),
     });
 
     this.logger.info("Presigned staging upload policy issued", {
@@ -104,5 +117,41 @@ export class CreatePresignedUploadUseCase {
       uploadToken,
       expiresInSeconds: presigned.expiresInSeconds,
     };
+  }
+
+  async #assertAuthorized(command: CreatePresignedUploadCommand): Promise<void> {
+    if (command.purpose === "USER_PROFILE_IMAGE") {
+      const existingProfile = await this.userRepository.findOwnProfileByUserId(
+        command.userId,
+      );
+      if (!existingProfile) {
+        throw new UserProfileNotFoundException();
+      }
+      return;
+    }
+
+    if (command.purpose === "MANAGER_PROOF_DOCUMENT") {
+      const eligible =
+        await this.uploadAuthorizationRepository.isUserEligibleForManagerApplication(
+          command.userId,
+        );
+      if (!eligible) {
+        throw new UploadAuthorizationException(
+          "User is not authorized to upload a manager application proof document.",
+        );
+      }
+      return;
+    }
+
+    const authorized =
+      await this.uploadAuthorizationRepository.canUserUploadClubMedia(
+        command.userId,
+        command.clubId,
+      );
+    if (!authorized) {
+      throw new UploadAuthorizationException(
+        "User is not authorized to upload club media.",
+      );
+    }
   }
 }

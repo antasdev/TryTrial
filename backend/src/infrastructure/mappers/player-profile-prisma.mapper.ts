@@ -1,12 +1,26 @@
-import { KeralaDistrict as PrismaKeralaDistrict } from "../../../generated/prisma/client";
+import {
+  ClubMembershipRole as PrismaClubMembershipRole,
+  KeralaDistrict as PrismaKeralaDistrict,
+} from "../../../generated/prisma/client";
 import type {
+  PlayerCurrentClubSummary,
   PlayerDiscoverySummaryEntity,
   PlayerPositionEntity,
   PlayerProfileEntity,
   PlayerSkillEntity,
   PublicPlayerProfileEntity,
 } from "../../domain/entities/player-profile.entity";
+import { ClubMembershipRole } from "../../domain/enums/club-membership-role.enum";
 import { KeralaDistrict } from "../../domain/enums/kerala-district.enum";
+
+export interface PrismaPlayerCurrentClubMembershipRow {
+  clubId: string;
+  role: PrismaClubMembershipRole;
+  joinedAt: Date;
+  club: {
+    name: string;
+  };
+}
 
 export interface PrismaPlayerPositionProjection {
   id: string;
@@ -36,6 +50,9 @@ export interface PrismaPlayerProfileProjection {
   updatedAt: Date;
   positions: PrismaPlayerPositionProjection[];
   skills: PrismaPlayerSkillProjection[];
+  user?: {
+    clubMemberships?: PrismaPlayerCurrentClubMembershipRow[];
+  };
 }
 
 export interface PrismaPublicPlayerProfileProjection {
@@ -55,6 +72,7 @@ export interface PrismaPublicPlayerProfileProjection {
       bio: string | null;
       location: string | null;
     } | null;
+    clubMemberships?: PrismaPlayerCurrentClubMembershipRow[];
   };
 }
 
@@ -71,6 +89,7 @@ export interface PrismaPlayerDiscoveryProjection {
       profileImage: string | null;
       location: string | null;
     } | null;
+    clubMemberships?: PrismaPlayerCurrentClubMembershipRow[];
   };
 }
 
@@ -141,6 +160,25 @@ export class PlayerProfilePrismaMapper {
     };
   }
 
+  static toCurrentClub(
+    memberships?: PrismaPlayerCurrentClubMembershipRow[],
+  ): PlayerCurrentClubSummary | null {
+    const active = memberships?.[0];
+    if (!active) {
+      return null;
+    }
+
+    return {
+      clubId: active.clubId,
+      clubName: active.club.name,
+      role:
+        active.role === PrismaClubMembershipRole.MANAGER
+          ? ClubMembershipRole.MANAGER
+          : ClubMembershipRole.PLAYER,
+      joinedAt: active.joinedAt,
+    };
+  }
+
   static toDomainProfile(
     record: PrismaPlayerProfileProjection,
   ): PlayerProfileEntity {
@@ -155,6 +193,9 @@ export class PlayerProfilePrismaMapper {
       ),
       skills: record.skills.map((skill) =>
         PlayerProfilePrismaMapper.toSkillEntity(skill),
+      ),
+      currentClub: PlayerProfilePrismaMapper.toCurrentClub(
+        record.user?.clubMemberships,
       ),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
@@ -179,6 +220,9 @@ export class PlayerProfilePrismaMapper {
       skills: record.skills.map((skill) =>
         PlayerProfilePrismaMapper.toSkillEntity(skill),
       ),
+      currentClub: PlayerProfilePrismaMapper.toCurrentClub(
+        record.user.clubMemberships,
+      ),
       isDiscoverable: record.isDiscoverable,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
@@ -201,6 +245,9 @@ export class PlayerProfilePrismaMapper {
       ),
       skills: record.skills.map((skill) =>
         PlayerProfilePrismaMapper.toSkillEntity(skill),
+      ),
+      currentClub: PlayerProfilePrismaMapper.toCurrentClub(
+        record.user.clubMemberships,
       ),
     };
   }

@@ -13,6 +13,10 @@ import {
 } from "../../application/interfaces/upload-token-service.interface";
 import { CreatePresignedUploadUseCase } from "../../application/use-cases/create-presigned-upload.use-case";
 import {
+  UPLOAD_AUTHORIZATION_REPOSITORY,
+  type IUploadAuthorizationRepository,
+} from "../../domain/repositories/upload-authorization.repository.interface";
+import {
   USER_REPOSITORY,
   type IUserRepository,
 } from "../../domain/repositories/user.repository.interface";
@@ -34,18 +38,21 @@ import { StorageModule } from "../storage/storage.module";
       provide: CreatePresignedUploadUseCase,
       useFactory: (
         userRepository: IUserRepository,
+        uploadAuthorizationRepository: IUploadAuthorizationRepository,
         fileStorageService: IFileStorageService,
         uploadTokenService: IUploadTokenService,
         logger: IAppLogger,
       ) =>
         new CreatePresignedUploadUseCase(
           userRepository,
+          uploadAuthorizationRepository,
           fileStorageService,
           uploadTokenService,
           logger,
         ),
       inject: [
         USER_REPOSITORY,
+        UPLOAD_AUTHORIZATION_REPOSITORY,
         FILE_STORAGE_SERVICE,
         UPLOAD_TOKEN_SERVICE,
         APP_LOGGER,

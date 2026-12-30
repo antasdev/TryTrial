@@ -1,14 +1,17 @@
 import {
   AccountStatus as PrismaAccountStatus,
+  ClubMembershipRole as PrismaClubMembershipRole,
   User as PrismaUserModel,
   UserProfile as PrismaUserProfileModel,
   UserRole as PrismaUserRole,
 } from "../../../generated/prisma/client";
 import {
+  ActiveClubMembershipSummary,
   UserEntity,
   UserProfileEntity,
 } from "../../domain/entities/user.entity";
 import { AccountStatus } from "../../domain/enums/account-status.enum";
+import { ClubMembershipRole } from "../../domain/enums/club-membership-role.enum";
 import { UserRole } from "../../domain/enums/user-role.enum";
 import { GoogleAuthUserRecord } from "../../domain/repositories/google-auth.repository.interface";
 import {
@@ -18,8 +21,20 @@ import {
   VerificationUserRecord,
 } from "../../domain/repositories/user.repository.interface";
 
+export interface PrismaActiveClubMembershipRow {
+  id: string;
+  clubId: string;
+  role: PrismaClubMembershipRole;
+  joinedAt: Date;
+  club: {
+    name: string;
+  };
+}
+
 export type PrismaUserWithOptionalProfile = PrismaUserModel & {
   profile?: PrismaUserProfileModel | null;
+  playerProfile?: { id: string } | null;
+  clubMemberships?: PrismaActiveClubMembershipRow[];
 };
 
 export interface PrismaCreatedPendingUserRecord {
@@ -31,6 +46,8 @@ export interface PrismaCreatedPendingUserRecord {
     userName: string;
     displayName: string;
   } | null;
+  playerProfile?: { id: string } | null;
+  clubMemberships?: PrismaActiveClubMembershipRow[];
 }
 
 export interface PrismaVerificationUserRecord {
@@ -65,6 +82,8 @@ export interface PrismaLoginUserRecord {
     userName: string;
     displayName: string;
   } | null;
+  playerProfile?: { id: string } | null;
+  clubMemberships?: PrismaActiveClubMembershipRow[];
 }
 
 export interface PrismaGoogleAuthUserRecord {
@@ -114,7 +133,37 @@ export class UserPrismaMapper {
           : null;
     }
 
+    if (prismaUser.playerProfile !== undefined) {
+      entity.hasPlayerProfile = prismaUser.playerProfile !== null;
+    }
+
+    if (prismaUser.clubMemberships !== undefined) {
+      entity.activeClubMembership = UserPrismaMapper.toActiveClubMembership(
+        prismaUser.clubMemberships,
+      );
+    }
+
     return entity;
+  }
+
+  static toActiveClubMembership(
+    memberships?: PrismaActiveClubMembershipRow[],
+  ): ActiveClubMembershipSummary | null {
+    const active = memberships?.[0];
+    if (!active) {
+      return null;
+    }
+
+    return {
+      membershipId: active.id,
+      clubId: active.clubId,
+      clubName: active.club.name,
+      role:
+        active.role === PrismaClubMembershipRole.MANAGER
+          ? ClubMembershipRole.MANAGER
+          : ClubMembershipRole.PLAYER,
+      joinedAt: active.joinedAt,
+    };
   }
 
   static toProfileEntity(
@@ -201,6 +250,16 @@ export class UserPrismaMapper {
       erasureCompletedAt: record.erasureCompletedAt,
       userName: record.profile.userName,
       displayName: record.profile.displayName,
+      ...(record.playerProfile !== undefined
+        ? { hasPlayerProfile: record.playerProfile !== null }
+        : {}),
+      ...(record.clubMemberships !== undefined
+        ? {
+            activeClubMembership: UserPrismaMapper.toActiveClubMembership(
+              record.clubMemberships,
+            ),
+          }
+        : {}),
     };
   }
 

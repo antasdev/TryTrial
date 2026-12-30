@@ -1,4 +1,4 @@
-import { Compass, LogOut, Shield, Trophy, User } from 'lucide-react';
+import { Building2, Compass, LogOut, Shield, Trophy, User, Users } from 'lucide-react';
 import { Link, NavLink } from 'react-router-dom';
 import { useLoginFlow } from '../../../hooks/useLoginFlow';
 import { Button } from '../../atoms/Button';
@@ -60,6 +60,14 @@ export function AppNavHeader() {
           <NavLink to="/players/discover" className={navLinkClass}>
             <Compass className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Discover Players</span>
+          </NavLink>
+          <NavLink to="/clubs" className={navLinkClass}>
+            <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Clubs</span>
+          </NavLink>
+          <NavLink to="/clubs/my" className={navLinkClass}>
+            <Users className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>My Club</span>
           </NavLink>
         </nav>
 

@@ -44,6 +44,7 @@ export class HmacUploadTokenService
       maxFileSizeBytes: input.maxFileSizeBytes,
       expiresAtEpochSeconds:
         Math.floor(Date.now() / 1000) + input.expiresInSeconds,
+      ...(input.clubId !== undefined ? { clubId: input.clubId } : {}),
     };
 
     const payload = Buffer.from(JSON.stringify(claims), "utf8").toString(
@@ -100,7 +101,10 @@ export class HmacUploadTokenService
         typeof parsed.maxFileSizeBytes !== "number" ||
         typeof parsed.expiresAtEpochSeconds !== "number" ||
         typeof parsed.purpose !== "string" ||
-        !(UPLOAD_PURPOSES as readonly string[]).includes(parsed.purpose)
+        !(UPLOAD_PURPOSES as readonly string[]).includes(parsed.purpose) ||
+        (parsed.clubId !== undefined &&
+          (typeof parsed.clubId !== "string" ||
+            parsed.clubId.trim().length === 0))
       ) {
         return null;
       }

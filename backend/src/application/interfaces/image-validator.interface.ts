@@ -6,11 +6,12 @@ export interface ImageValidationConstraints {
   maxWidth: number;
   maxHeight: number;
   maxPixels: number;
+  preserveSourceFormat?: boolean;
 }
 
 export interface SanitizedImageResult {
   sourceMimeType: "image/jpeg" | "image/png" | "image/webp";
-  outputMimeType: "image/webp";
+  outputMimeType: "image/webp" | "image/jpeg" | "image/png";
   width: number;
   height: number;
   bytes: Uint8Array;
